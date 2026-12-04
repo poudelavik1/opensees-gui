@@ -15,10 +15,12 @@ from .. import __version__
 from ..codegen import generate_script
 from ..core import build_frame, load_model, save_model
 from ..core.io import FILE_FILTER
+from ..core.etabs_import import build_model, parse_e2k
 from ..core.model import Model
 from ..runner import run_script
 from .code_panel import CodePanel
-from .dialogs import AddElementDialog, AddNodeDialog, FrameGeneratorDialog
+from .dialogs import (AddElementDialog, AddNodeDialog, FrameGeneratorDialog,
+                      ImportPatternsDialog)
 from .grid_dialog import GridDialog
 from .property_panel import PropertyPanel
 from .viewport import GRID_MODES, ROTATION_LOCKS, ModelViewport
@@ -89,11 +91,14 @@ class MainWindow(QMainWindow):
         self.act_open = a("&Open...", self.open_project, QKeySequence.Open)
         self.act_save = a("&Save", self.save_project, QKeySequence.Save)
         self.act_save_as = a("Save &As...", self.save_project_as, QKeySequence.SaveAs)
+        self.act_import_etabs = a("&Import ETABS model (.e2k)...", self.import_etabs,
+                                  tip="Read an ETABS .e2k text export")
         self.act_export = a("&Export OpenSeesPy script...", self.export_script, "Ctrl+E",
                             "Write the model as a Python script")
         for act in (self.act_new, self.act_open, self.act_save, self.act_save_as):
             file_menu.addAction(act)
         file_menu.addSeparator()
+        file_menu.addAction(self.act_import_etabs)
         file_menu.addAction(self.act_export)
         file_menu.addSeparator()
         file_menu.addAction(a("&Quit", self.close, QKeySequence.Quit))
@@ -545,6 +550,41 @@ class MainWindow(QMainWindow):
         return not problems
 
     # ------------------------------------------------------- code + solve
+    def import_etabs(self, path=None, patterns=None):
+        """File > Import ETABS model: read an .e2k export into a new model."""
+        if not self._confirm_discard():
+            return
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(self, "Import ETABS model", "",
+                                                  "ETABS text file (*.e2k *.$et);;All files (*)")
+        if not path:
+            return
+        try:
+            data = parse_e2k(Path(path).read_text(encoding="utf-8", errors="replace"))
+            if patterns is None:
+                summary = (f"{Path(path).name}: {len(data.stories) - 1} stories, "
+                           f"{len(data.points)} points, {len(data.line_assigns)} frame members.")
+                dlg = ImportPatternsDialog(data.patterns, data.default_patterns(), summary, self)
+                if not dlg.exec():
+                    return
+                patterns = dlg.patterns()
+            model, report = build_model(data, patterns)
+        except Exception as exc:
+            QMessageBox.critical(self, "Import ETABS model", f"Could not import {path}:\n{exc}")
+            return
+        self.model, self.path, self.results, self.dirty = model, None, None, True
+        self.refresh(keep_selection=False, reset_camera=True)
+        self._print(f"Imported ETABS model {path}\n  - " + "\n  - ".join(report))
+        problems = self.model.validate()
+        self._print("Model check: " + ("passed." if not problems else
+                                       f"{len(problems)} problem(s), see Model > Check model."))
+        QMessageBox.information(
+            self, "Import ETABS model",
+            f"Imported {len(model.nodes)} nodes, {len(model.elements)} members, "
+            f"{len(model.sections)} sections and {len(model.loads)} nodal loads.\n\n"
+            "Details, including anything not imported, are in the Output panel. "
+            "Save the project to keep it.")
+
     def export_script(self):
         try:
             code = generate_script(self.model)

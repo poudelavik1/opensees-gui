@@ -43,6 +43,19 @@ Quick start: **Model → Generate 3D frame**, then **Analysis → Run** (F5), th
 Building a model by hand: **Add node** (N), **Add section**, **Add element** (E),
 **Add load** (L).
 
+Importing an ETABS model:
+
+- In ETABS: **File → Export → ETABS .e2k Text File**. Here: **File → Import ETABS
+  model (.e2k)**, then tick the load patterns to include. Try it with
+  `examples/etabs_frame.e2k`.
+- Imported: stories, grids, materials, frame sections (rectangular, circular,
+  I/wide flange, box/tube, pipe, general, with A/I/J modifiers), beams, columns,
+  braces, restraints, point loads, uniform and point frame loads (lumped to the
+  member ends) and self-weight. Units are converted to kN and m.
+- Not imported yet, and listed in the Output panel: walls and slabs, area loads,
+  rigid diaphragms, end releases, insertion points, springs, masses and load
+  combinations. Check the imported model against ETABS before relying on it.
+
 Drawing on a grid (like ETABS):
 
 - **Model → Grid data** (Ctrl+G) sets the X grid lines (A, B, C...), Y grid lines

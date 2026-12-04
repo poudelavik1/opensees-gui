@@ -2,9 +2,10 @@
 
 from dataclasses import fields
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox,
                                QFormLayout, QGroupBox, QHBoxLayout, QLabel,
-                               QSpinBox, QVBoxLayout)
+                               QListWidget, QListWidgetItem, QSpinBox, QVBoxLayout)
 
 from ..core.builders import FrameParameters
 from ..core.model import TRANSF_TYPES, Model
@@ -103,6 +104,34 @@ class AddElementDialog(QDialog):
     def values(self):
         return (self.node_i.currentData(), self.node_j.currentData(),
                 self.section.currentData(), self.transf.currentText())
+
+
+class ImportPatternsDialog(QDialog):
+    """Choose which ETABS load patterns to add up (factor 1) into the nodal loads."""
+
+    def __init__(self, patterns: dict, checked, summary: str, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Import ETABS model")
+        self.list = QListWidget()
+        for name, info in patterns.items():
+            sw = info.get("selfweight") or 0
+            text = name + (f"   ({info['type']})" if info.get("type") else "") + \
+                (f"   + self-weight x{sw:g}" if sw else "")
+            item = QListWidgetItem(text)
+            item.setData(Qt.UserRole, name)
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+            item.setCheckState(Qt.Checked if name in checked else Qt.Unchecked)
+            self.list.addItem(item)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(summary))
+        layout.addWidget(QLabel("Load patterns to include (added together, factor 1):"))
+        layout.addWidget(self.list)
+        layout.addWidget(_buttons(self))
+        self.resize(460, 380)
+
+    def patterns(self):
+        return [self.list.item(i).data(Qt.UserRole) for i in range(self.list.count())
+                if self.list.item(i).checkState() == Qt.Checked]
 
 
 class AddNodeDialog(QDialog):
