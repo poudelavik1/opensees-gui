@@ -5,8 +5,8 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QDockWidget,
-                               QFileDialog,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox,
+                               QDockWidget, QFileDialog, QLabel, QToolButton,
                                QMainWindow, QMessageBox, QPlainTextEdit,
                                QTreeWidget, QTreeWidgetItem)
 
@@ -19,7 +19,7 @@ from ..runner import run_script
 from .code_panel import CodePanel
 from .dialogs import AddElementDialog, AddNodeDialog, FrameGeneratorDialog
 from .property_panel import PropertyPanel
-from .viewport import ModelViewport
+from .viewport import GRID_MODES, ModelViewport
 
 GROUPS = (("nodes", "Nodes"), ("sections", "Sections"),
           ("elements", "Elements"), ("loads", "Loads"))
@@ -156,6 +156,27 @@ class MainWindow(QMainWindow):
         self.act_grid.toggled.connect(self.grid_check.setChecked)
         tb.addWidget(self.grid_check)
 
+        # Which grid to show
+        self.grid_combo = QComboBox()
+        self.grid_combo.setToolTip("Which grid to show")
+        for key, text in GRID_MODES:
+            self.grid_combo.addItem(text, key)
+        self.grid_combo.currentIndexChanged.connect(self._grid_mode_changed)
+        tb.addWidget(self.grid_combo)
+
+        # Straight-on views (no perspective), and back to 3D
+        tb.addSeparator()
+        tb.addWidget(QLabel(" View: "))
+        for view, tip in (("xy", "Look straight down at the XY plane (plan)"),
+                          ("yz", "Look straight at the YZ plane (along X)"),
+                          ("zx", "Look straight at the ZX plane (along Y)"),
+                          ("3d", "Back to the 3D view (R)")):
+            btn = QToolButton()
+            btn.setText(view.upper())
+            btn.setToolTip(tip)
+            btn.clicked.connect(lambda _=False, v=view: self.viewport.set_view(v))
+            tb.addWidget(btn)
+
     # -------------------------------------------------------------- state
     def model_changed(self, keep_selection=False):
         self.dirty = True
@@ -285,6 +306,13 @@ class MainWindow(QMainWindow):
             return
         self.viewport.show_grid = on
         self.viewport.draw(self.model, self.selected_items(), self.results)
+
+    def _grid_mode_changed(self, _index):
+        self.viewport.grid_mode = self.grid_combo.currentData()
+        if not self.act_grid.isChecked():
+            self.act_grid.setChecked(True)  # picking a grid turns the grid on
+        else:
+            self.viewport.draw(self.model, self.selected_items(), self.results)
 
     def _toggle_deformed(self, on):
         self.viewport.show_deformed = on

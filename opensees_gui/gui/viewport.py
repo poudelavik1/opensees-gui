@@ -20,9 +20,20 @@ SUPPORT_COLOR = "#2a9d8f"
 LOAD_COLOR = "#d62828"
 DEFORMED_COLOR = "#f4a261"
 
-GRID_COLOR = "#8a8a8a"
+GRID_COLOR = "#9cc9ea"   # dashed grid on the three walls
+AXIS_COLOR = "#1f6fb5"   # x, y, z axes along the edges of the grid box
 
 CLICK_PIXELS = 5  # mouse moving less than this between press and release is a click
+
+
+GRID_MODES = (  # (key, menu text)
+    ("box", "3D grid box"),
+    ("xy", "XY plane"),
+    ("yz", "YZ plane"),
+    ("zx", "ZX plane"),
+    ("structural", "Structural grid (A, B... / 1, 2...)"),
+)
+_PLANE_NORMAL = {"xy": 2, "yz": 0, "zx": 1}  # axis perpendicular to each plane
 
 
 def grid_label(i):
@@ -36,7 +47,7 @@ def grid_label(i):
 
 
 def grid_coordinates(model, tol=1e-6):
-    """Distinct X and Y node coordinates and the base level, for the plan grid."""
+    """Distinct X and Y node coordinates and the base level, for the structural grid."""
     def distinct(values):
         out = []
         for v in sorted(values):
@@ -47,6 +58,32 @@ def grid_coordinates(model, tol=1e-6):
     nodes = list(model.nodes.values())
     return (distinct(n.x for n in nodes), distinct(n.y for n in nodes),
             min(n.z for n in nodes))
+
+
+def nice_step(span, divisions=10):
+    """Round grid spacing (1, 2 or 5 x 10^n) giving about `divisions` cells over span."""
+    if span <= 0:
+        return 1.0
+    raw = span / divisions
+    power = 10 ** np.floor(np.log10(raw))
+    for m in (1, 2, 5, 10):
+        if m * power >= raw:
+            return float(m * power)
+
+
+def grid_box(model):
+    """Corner (lo), far corner (hi) and spacing of the grid box around the model.
+
+    The box snaps to whole grid steps and always contains the origin, so the
+    axes start at (0, 0, 0) for models drawn from there.
+    """
+    pts = np.array([n.coords for n in model.nodes.values()], dtype=float)
+    lo = np.minimum(pts.min(axis=0), 0.0)
+    hi = pts.max(axis=0)
+    step = nice_step(float((hi - lo).max()))
+    lo = np.floor(lo / step + 1e-9) * step
+    hi = (np.ceil(hi / step - 1e-9) + 1) * step  # one spare cell past the model
+    return lo, hi, step
 
 
 def dashed_lines(starts, ends, dash, gap):
@@ -92,6 +129,7 @@ class ModelViewport(QWidget):
         self.show_labels = True
         self.show_deformed = True
         self.show_grid = True
+        self.grid_mode = "box"  # one of GRID_MODES
 
         self._node_actor = None
         self._node_tags = []
@@ -178,7 +216,12 @@ class ModelViewport(QWidget):
         selection = normalize_selection(selection)
 
         if self.show_grid:
-            self._draw_grid(model, size)
+            if self.grid_mode == "structural":
+                self._draw_structural_grid(model, size)
+            else:
+                mode = self.grid_mode
+                self._draw_grid(model, _PLANE_NORMAL.values() if mode == "box"
+                                else [_PLANE_NORMAL[mode]])
 
         # Members
         elems = [e for e in sorted(model.elements.values(), key=lambda e: e.tag)
@@ -257,11 +300,66 @@ class ModelViewport(QWidget):
                            font_size=9, color=DEFORMED_COLOR)
 
         if reset_camera:
-            p.view_isometric()
-            p.reset_camera()
+            self.set_view("3d")
         p.render()
 
-    def _draw_grid(self, model, size):
+    def _draw_grid(self, model, planes=(0, 1, 2)):
+        """Grid box behind the model: dashed grids on the floor and two back walls,
+        with x, y, z axes along their shared edges and distances marked on each axis."""
+        p = self.plotter
+        lo, hi, step = grid_box(model)
+        ticks = [np.arange(lo[k], hi[k] + step / 2, step) for k in range(3)]
+
+        # Dashed lines on the three planes: floor (z = lo), wall x = lo, wall y = lo
+        starts, ends = [], []
+        for plane in planes:                   # axis normal to the plane
+            a, b = [k for k in range(3) if k != plane]
+            for along, across in ((a, b), (b, a)):
+                for v in ticks[across][1:]:    # the first line is an axis, drawn solid
+                    s, e = lo.copy(), lo.copy()
+                    s[across] = e[across] = v
+                    e[along] = hi[along]
+                    starts.append(s)
+                    ends.append(e)
+        dash = step / 5
+        points, cells = dashed_lines(starts, ends, dash, dash * 0.6)
+        if len(points):
+            p.add_mesh(pv.PolyData(points, lines=cells), color=GRID_COLOR,
+                       line_width=1.2, pickable=False)
+
+        # Axes with arrowheads, running a little past the grid
+        span = float((hi - lo).max())
+        overshoot = 0.08 * span
+        label_pts, labels = [], []
+        for k, name in enumerate("xyz"):
+            d = np.zeros(3)
+            d[k] = 1.0
+            tip = hi[k] - lo[k] + overshoot
+            p.add_mesh(pv.Line(lo, lo + d * tip), color=AXIS_COLOR, line_width=3,
+                       pickable=False)
+            p.add_mesh(pv.Cone(center=lo + d * (tip + 0.02 * span), direction=d,
+                               height=0.04 * span, radius=0.012 * span, resolution=24),
+                       color=AXIS_COLOR, pickable=False)
+            label_pts.append(lo + d * (tip + 0.07 * span))
+            labels.append(name)
+        p.add_point_labels(np.array(label_pts), labels, font_size=16, bold=True,
+                           point_size=1, shape_opacity=0.0, text_color=AXIS_COLOR,
+                           always_visible=True, pickable=False)
+
+        # Distances along each axis (every other line when the grid is dense)
+        every = 1 if max(len(t) for t in ticks) <= 12 else 2
+        tick_pts, tick_labels = [], []
+        for k in range(3):
+            for v in ticks[k][every::every]:
+                pt = lo.copy()
+                pt[k] = v
+                tick_pts.append(pt)
+                tick_labels.append(f"{v:g}")
+        if tick_pts:
+            p.add_point_labels(np.array(tick_pts), tick_labels, font_size=9,
+                               point_size=1, shape_opacity=0.0, text_color=AXIS_COLOR,
+                               always_visible=True, pickable=False)
+    def _draw_structural_grid(self, model, size):
         """Dashed plan grid through every distinct node X and Y, at the base level.
 
         Lines of constant X are labelled A, B, C...; lines of constant Y 1, 2, 3...
@@ -276,7 +374,7 @@ class ModelViewport(QWidget):
         dash = size / 80
         points, cells = dashed_lines(starts, ends, dash, dash * 0.7)
         if len(points):
-            p.add_mesh(pv.PolyData(points, lines=cells), color=GRID_COLOR,
+            p.add_mesh(pv.PolyData(points, lines=cells), color="#8a8a8a",
                        line_width=1.5, pickable=False)
 
         # Grid bubbles just past the end of each line, with the coordinate
@@ -292,9 +390,21 @@ class ModelViewport(QWidget):
                            point_size=1, shape_color="white", shape_opacity=0.8,
                            text_color="#444444", always_visible=True, pickable=False)
 
+    # ------------------------------------------------------------ camera
+    def set_view(self, view):
+        """Look straight at a plane ("xy", "yz", "zx") without perspective, or "3d"."""
+        p = self.plotter
+        if view == "3d":
+            p.disable_parallel_projection()
+            p.view_isometric()
+        else:
+            p.enable_parallel_projection()
+            {"xy": p.view_xy, "yz": p.view_yz, "zx": p.view_xz}[view]()
+        p.reset_camera()
+        p.render()
+
     def reset_camera(self):
-        self.plotter.view_isometric()
-        self.plotter.reset_camera()
+        self.set_view("3d")
 
     def close(self):
         self.plotter.close()
