@@ -35,6 +35,18 @@ def test_script_refuses_invalid_model():
         generate_script(Model())
 
 
+def test_preview_of_incomplete_model_lists_problems():
+    m = Model()
+    a = m.add_node(0, 0, 0)
+    b = m.add_node(0, 0, 0)  # same place -> zero-length element
+    m.add_element(a.tag, b.tag, m.add_section().tag)
+    code = generate_script(m, strict=False)
+    assert "NOT READY TO RUN" in code
+    assert "zero length" in code
+    assert "beam_column(1," not in code  # invalid element left out
+    compile(code, "preview.py", "exec")  # still valid Python
+
+
 def test_horizontal_beam_gravity_uses_iz(tmp_path):
     m, tip = cantilever((1, 0, 0))
     m.add_load(tip, Fz=-P)

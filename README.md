@@ -14,6 +14,8 @@ turning them into ready-to-run [OpenSeesPy](https://openseespydoc.readthedocs.io
 - Supports (6 DOF fixity), elastic beam-column sections, nodal forces and moments
 - "Generate 3D frame" for regular multi-storey buildings
 - Model check (missing supports, zero-length or unconnected members, ...)
+- **Live code panel**: the OpenSeesPy script updates as you build. Changed lines
+  flash green, and selecting an item highlights its lines
 - Export a clean, commented OpenSeesPy script that runs on its own
 - Run the analysis from the GUI and view the deformed shape
 - Projects saved as readable JSON (`*.osg.json`)
@@ -41,6 +43,17 @@ Quick start: **Model → Generate 3D frame**, then **Analysis → Run** (F5), th
 Building a model by hand: **Add node** (N), **Add section**, **Add element** (E),
 **Add load** (L). Select any item in the tree or click a node in the 3D view to
 edit it in the Properties panel, then press **Apply**.
+
+### Dev mode (for working on the GUI's own code)
+
+```bash
+python -m opensees_gui.dev examples/three_story_frame.osg.json
+```
+
+The app restarts automatically every time you save a `.py` file in `opensees_gui/`,
+so your change appears within a second. If the app crashes, the error is printed
+and dev mode waits for your fix. Close the window or press Ctrl+C to stop.
+Restarting discards unsaved model edits, so pass a project file to reopen it each time.
 
 ### Conventions
 

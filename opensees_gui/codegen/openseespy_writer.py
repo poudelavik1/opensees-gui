@@ -10,7 +10,7 @@ from datetime import date
 from typing import Dict, Tuple
 
 from .. import __version__
-from ..core.model import Element, Model
+from ..core.model import TRANSF_TYPES, Element, Model
 
 Vec = Tuple[float, float, float]
 
@@ -31,14 +31,26 @@ def vecxz_for(model: Model, element: Element) -> Vec:
     dx, dy, dz = xj - xi, yj - yi, zj - zi
     length = math.sqrt(dx * dx + dy * dy + dz * dz)
     horizontal = math.hypot(dx, dy)
-    if horizontal < 1e-9 * length:
+    if horizontal <= 1e-9 * length:
         return (1.0, 0.0, 0.0)
     return (round(-dy / horizontal, 12) + 0.0, round(dx / horizontal, 12) + 0.0, 0.0)
 
 
-def generate_script(model: Model) -> str:
+def _element_is_valid(model: Model, e: Element) -> bool:
+    return (e.node_i in model.nodes and e.node_j in model.nodes
+            and e.section in model.sections and e.transf in TRANSF_TYPES
+            and model.element_length(e) > 1e-9)
+
+
+def generate_script(model: Model, strict: bool = True) -> str:
+    """Return the OpenSeesPy script for ``model``.
+
+    strict=True (export/run) refuses a model with problems. strict=False
+    (the live preview) lists the problems at the top and leaves out the
+    elements and loads that cannot be written yet.
+    """
     problems = model.validate()
-    if problems:
+    if problems and strict:
         raise ValueError("The model has problems:\n- " + "\n- ".join(problems))
 
     out = []
@@ -49,6 +61,10 @@ def generate_script(model: Model) -> str:
     w(f"Units: {model.units}")
     w(f"Nodes: {len(model.nodes)}, elements: {len(model.elements)}, loads: {len(model.loads)}")
     w('"""')
+    if problems:
+        w("# NOT READY TO RUN - fix these first:")
+        for p in problems:
+            w(f"#   - {p}")
     w("import json")
     w("from pathlib import Path")
     w("")
@@ -72,7 +88,9 @@ def generate_script(model: Model) -> str:
     # One geomTransf per unique (type, orientation) pair.
     transf_tags: Dict[Tuple[str, Vec], int] = {}
     element_transf: Dict[int, int] = {}
-    for e in sorted(model.elements.values(), key=lambda e: e.tag):
+    elements = [e for e in sorted(model.elements.values(), key=lambda e: e.tag)
+                if _element_is_valid(model, e)]
+    for e in elements:
         key = (e.transf, vecxz_for(model, e))
         if key not in transf_tags:
             transf_tags[key] = len(transf_tags) + 1
@@ -97,7 +115,7 @@ def generate_script(model: Model) -> str:
     w("    ops.element('elasticBeamColumn', tag, i, j,")
     w("                s['A'], s['E'], s['G'], s['J'], s['Iy'], s['Iz'], transf)")
     w("")
-    for e in sorted(model.elements.values(), key=lambda e: e.tag):
+    for e in elements:
         w(f"beam_column({e.tag}, {e.node_i}, {e.node_j}, sec{e.section}, {element_transf[e.tag]})")
 
     w("")
@@ -106,6 +124,9 @@ def generate_script(model: Model) -> str:
     w("ops.pattern('Plain', 1, 1)")
     w("# load(node, Fx, Fy, Fz, Mx, My, Mz)")
     for l in sorted(model.loads.values(), key=lambda l: l.tag):
+        if l.node not in model.nodes:
+            continue
+        w(f"# load {l.tag}")
         w(f"ops.load({l.node}, {', '.join(_num(v) for v in l.values)})")
 
     steps = max(int(model.analysis.load_steps), 1)

@@ -15,6 +15,7 @@ from ..core import build_frame, load_model, save_model
 from ..core.io import FILE_FILTER
 from ..core.model import Model
 from ..runner import run_script
+from .code_panel import CodePanel
 from .dialogs import AddElementDialog, AddNodeDialog, FrameGeneratorDialog
 from .property_panel import PropertyPanel
 from .viewport import ModelViewport
@@ -43,15 +44,21 @@ class MainWindow(QMainWindow):
 
         self.properties = PropertyPanel()
         self.properties.changed.connect(lambda: self.model_changed(keep_selection=True))
-        self._dock(self.properties, "Properties", Qt.RightDockWidgetArea)
+        props_dock = self._dock(self.properties, "Properties", Qt.RightDockWidgetArea)
+
+        self.code_panel = CodePanel()
+        code_dock = self._dock(self.code_panel, "OpenSeesPy code (live)", Qt.RightDockWidgetArea)
 
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(2000)
-        self._dock(self.log, "Output", Qt.BottomDockWidgetArea)
+        log_dock = self._dock(self.log, "Output", Qt.BottomDockWidgetArea)
 
         self._build_actions()
-        self.resize(1400, 850)
+        self.resize(1500, 900)
+        self.resizeDocks([code_dock], [560], Qt.Horizontal)
+        self.resizeDocks([props_dock, code_dock], [270, 700], Qt.Vertical)
+        self.resizeDocks([log_dock], [120], Qt.Vertical)
         self.refresh(reset_camera=True)
 
     # ------------------------------------------------------------- layout
@@ -139,7 +146,8 @@ class MainWindow(QMainWindow):
         else:
             self.properties.show_object(self.model, None)
         self.viewport.draw(self.model, self.current_selection(), self.results, reset_camera)
-        name = self.path.name if self.path else "Untitled"
+        self.code_panel.update_code(self.model, self.current_selection())
+        name =self.path.name if self.path else "Untitled"
         self.setWindowTitle(f"{name}{' *' if self.dirty else ''} - OpenSees GUI")
         self.statusBar().showMessage(
             f"{len(self.model.nodes)} nodes, {len(self.model.elements)} elements, "
@@ -192,6 +200,7 @@ class MainWindow(QMainWindow):
                     self.properties.show_object(self.model, getattr(self.model, key)[tag])
                     if redraw:
                         self.viewport.draw(self.model, (key, tag), self.results)
+                        self.code_panel.show_selection(self.model, (key, tag))
                     return
 
     def _on_tree_selection(self):
@@ -199,6 +208,7 @@ class MainWindow(QMainWindow):
         obj = getattr(self.model, sel[0])[sel[1]] if sel else None
         self.properties.show_object(self.model, obj)
         self.viewport.draw(self.model, sel, self.results)
+        self.code_panel.show_selection(self.model, sel)
 
     def _toggle_labels(self, on):
         self.viewport.show_labels = on
