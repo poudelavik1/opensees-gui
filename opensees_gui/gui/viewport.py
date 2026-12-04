@@ -20,7 +20,51 @@ SUPPORT_COLOR = "#2a9d8f"
 LOAD_COLOR = "#d62828"
 DEFORMED_COLOR = "#f4a261"
 
+GRID_COLOR = "#8a8a8a"
+
 CLICK_PIXELS = 5  # mouse moving less than this between press and release is a click
+
+
+def grid_label(i):
+    """0 -> A, 25 -> Z, 26 -> AA, ..."""
+    label = ""
+    i += 1
+    while i:
+        i, r = divmod(i - 1, 26)
+        label = chr(65 + r) + label
+    return label
+
+
+def grid_coordinates(model, tol=1e-6):
+    """Distinct X and Y node coordinates and the base level, for the plan grid."""
+    def distinct(values):
+        out = []
+        for v in sorted(values):
+            if not out or v - out[-1] > tol:
+                out.append(v)
+        return out
+
+    nodes = list(model.nodes.values())
+    return (distinct(n.x for n in nodes), distinct(n.y for n in nodes),
+            min(n.z for n in nodes))
+
+
+def dashed_lines(starts, ends, dash, gap):
+    """Split straight lines into dashes. Returns (points, VTK line cells)."""
+    points, cells = [], []
+    for a, b in zip(starts, ends):
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        length = np.linalg.norm(b - a)
+        if length == 0:
+            continue
+        d = (b - a) / length
+        s = 0.0
+        while s < length:
+            e = min(s + dash, length)
+            cells += [2, len(points), len(points) + 1]
+            points += [a + d * s, a + d * e]
+            s = e + gap
+    return np.array(points), np.array(cells)
 
 
 def normalize_selection(selection):
@@ -47,6 +91,7 @@ class ModelViewport(QWidget):
         self.plotter.add_axes()
         self.show_labels = True
         self.show_deformed = True
+        self.show_grid = True
 
         self._node_actor = None
         self._node_tags = []
@@ -132,6 +177,9 @@ class ModelViewport(QWidget):
         size = model.bounds_size()
         selection = normalize_selection(selection)
 
+        if self.show_grid:
+            self._draw_grid(model, size)
+
         # Members
         elems = [e for e in sorted(model.elements.values(), key=lambda e: e.tag)
                  if e.node_i in index and e.node_j in index]
@@ -212,6 +260,37 @@ class ModelViewport(QWidget):
             p.view_isometric()
             p.reset_camera()
         p.render()
+
+    def _draw_grid(self, model, size):
+        """Dashed plan grid through every distinct node X and Y, at the base level.
+
+        Lines of constant X are labelled A, B, C...; lines of constant Y 1, 2, 3...
+        """
+        p = self.plotter
+        xs, ys, z = grid_coordinates(model)
+        margin = 0.12 * size
+        x0, x1 = xs[0] - margin, xs[-1] + margin
+        y0, y1 = ys[0] - margin, ys[-1] + margin
+        starts = [(x, y0, z) for x in xs] + [(x0, y, z) for y in ys]
+        ends = [(x, y1, z) for x in xs] + [(x1, y, z) for y in ys]
+        dash = size / 80
+        points, cells = dashed_lines(starts, ends, dash, dash * 0.7)
+        if len(points):
+            p.add_mesh(pv.PolyData(points, lines=cells), color=GRID_COLOR,
+                       line_width=1.5, pickable=False)
+
+        # Grid bubbles just past the end of each line, with the coordinate
+        pad = 0.04 * size
+        label_points, labels = [], []
+        for i, x in enumerate(xs):
+            label_points.append((x, y0 - pad, z))
+            labels.append(f"{grid_label(i)}\nx={x:g}")
+        for i, y in enumerate(ys):
+            label_points.append((x0 - pad, y, z))
+            labels.append(f"{i + 1}\ny={y:g}")
+        p.add_point_labels(np.array(label_points, float), labels, font_size=10,
+                           point_size=1, shape_color="white", shape_opacity=0.8,
+                           text_color="#444444", always_visible=True, pickable=False)
 
     def reset_camera(self):
         self.plotter.view_isometric()

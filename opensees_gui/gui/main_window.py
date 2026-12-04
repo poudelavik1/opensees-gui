@@ -5,7 +5,8 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDockWidget, QFileDialog,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QDockWidget,
+                               QFileDialog,
                                QMainWindow, QMessageBox, QPlainTextEdit,
                                QTreeWidget, QTreeWidgetItem)
 
@@ -127,6 +128,12 @@ class MainWindow(QMainWindow):
         self.act_deformed = a("&Deformed shape", self._toggle_deformed)
         self.act_deformed.setCheckable(True)
         self.act_deformed.setChecked(True)
+        self.act_grid = QAction("&Grid", self)
+        self.act_grid.setShortcut(QKeySequence("G"))
+        self.act_grid.setCheckable(True)
+        self.act_grid.setChecked(True)
+        self.act_grid.toggled.connect(self._toggle_grid)
+        view_menu.addAction(self.act_grid)
         view_menu.addAction(self.act_labels)
         view_menu.addAction(self.act_deformed)
 
@@ -139,6 +146,15 @@ class MainWindow(QMainWindow):
                     self.act_node, self.act_section, self.act_element, self.act_load,
                     self.act_delete, None, self.act_check, self.act_export, self.act_run):
             tb.addSeparator() if act is None else tb.addAction(act)
+
+        # Grid on/off checkbox, kept in step with View > Grid
+        tb.addSeparator()
+        self.grid_check = QCheckBox("Grid")
+        self.grid_check.setToolTip("Show the dashed grid coordinate system (G)")
+        self.grid_check.setChecked(True)
+        self.grid_check.toggled.connect(self.act_grid.setChecked)
+        self.act_grid.toggled.connect(self.grid_check.setChecked)
+        tb.addWidget(self.grid_check)
 
     # -------------------------------------------------------------- state
     def model_changed(self, keep_selection=False):
@@ -262,6 +278,12 @@ class MainWindow(QMainWindow):
 
     def _toggle_labels(self, on):
         self.viewport.show_labels = on
+        self.viewport.draw(self.model, self.selected_items(), self.results)
+
+    def _toggle_grid(self, on):
+        if self.viewport.show_grid == on:
+            return
+        self.viewport.show_grid = on
         self.viewport.draw(self.model, self.selected_items(), self.results)
 
     def _toggle_deformed(self, on):
