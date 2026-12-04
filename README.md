@@ -3,21 +3,45 @@
 An open-source desktop application for building 3D structural models visually and
 turning them into ready-to-run [OpenSeesPy](https://openseespydoc.readthedocs.io/) scripts.
 
-**Draw → assign properties → export `model.py` → run → see the deformed shape.**
+**Draw → assign properties → see the Python code write itself → run → see the deformed shape.**
 
-> Status: early skeleton (v0.1). Elastic 3D frames with nodal loads and linear static analysis.
+> **Status: early development (v0.1).** Elastic 3D frames, nodal loads and linear
+> static analysis work today. There is a lot still to build, and
+> **everyone is welcome to contribute**: see [Contributing](#contributing).
+
+## Why
+
+[OpenSees](https://opensees.berkeley.edu/) is a powerful, free structural analysis
+engine, but models are written as scripts. This project gives it a visual front end:
+you build the model on screen, and the app writes a clean, commented OpenSeesPy script
+that you can read, learn from, edit and run anywhere. The script is the output, so
+nothing is hidden or locked in.
 
 ## Features
 
-- 3D viewport (PyVista/VTK): rotate, zoom, click nodes to select them
-- Model tree and property panel for nodes, sections, elements and loads
-- Supports (6 DOF fixity), elastic beam-column sections, nodal forces and moments
-- "Generate 3D frame" for regular multi-storey buildings
-- Model check (missing supports, zero-length or unconnected members, ...)
+**Modelling**
+- 3D viewport: rotate, pan, zoom; click members, nodes and load arrows to select them
+- ETABS-style grid: X grid lines (A, B, C...), Y grid lines (1, 2, 3...) and stories,
+  edited in a **Grid data** table; click grid intersections to place nodes
+- **Generate 3D frame** for regular multi-storey buildings in one step
+- Supports (6-DOF fixity), elastic beam-column sections, nodal forces and moments
+- Select many items at once and assign properties to all of them
+- Model check: missing supports, zero-length or unconnected members, and more
+
+**Import**
+- **ETABS models** from the `.e2k` text export: stories, grids, materials, frame
+  sections, beams, columns, braces, supports, loads and self-weight
+
+**Code and analysis**
 - **Live code panel**: the OpenSeesPy script updates as you build. Changed lines
   flash green, and selecting an item highlights its lines
-- Export a clean, commented OpenSeesPy script that runs on its own
-- Run the analysis from the GUI and view the deformed shape
+- Export a standalone OpenSeesPy script (Ctrl+E)
+- Run the analysis from the app (F5) and view the deformed shape
+
+**Viewing**
+- Grid options: ETABS-style grid lines, a 3D grid box, or a single XY / YZ / ZX plane
+- Straight-on **XY, YZ, ZX** views and the **3D** view
+- Lock mouse rotation: free, Z up (turntable), or about X, Y or Z only
 - Projects saved as readable JSON (`*.osg.json`)
 
 ## Installation
@@ -25,25 +49,50 @@ turning them into ready-to-run [OpenSeesPy](https://openseespydoc.readthedocs.io
 Requires Python 3.10 or newer.
 
 ```bash
-git clone <your-repo-url> opensees-gui
+git clone https://github.com/poudelavik1/opensees-gui.git
 cd opensees-gui
 python -m pip install -e .[dev]
 ```
 
+This installs PySide6 (Qt), PyVista (VTK) and OpenSeesPy.
+
 ## Usage
 
 ```bash
-python -m opensees_gui                       # start the app
-python -m opensees_gui examples/three_story_frame.osg.json
+python -m opensees_gui                                     # start with an empty model
+python -m opensees_gui examples/three_story_frame.osg.json # open a sample project
 ```
 
-Quick start: **Model → Generate 3D frame**, then **Analysis → Run** (F5), then
+**Quick start:** **Model → Generate 3D frame**, then **Analysis → Run** (F5), then
 **File → Export OpenSeesPy script** (Ctrl+E).
 
-Building a model by hand: **Add node** (N), **Add section**, **Add element** (E),
-**Add load** (L).
+### Drawing on a grid (like ETABS)
 
-Importing an ETABS model:
+- **Model → Grid data** (Ctrl+G) sets the X grid lines, Y grid lines and stories.
+  Fill them with uniform spacing, then edit any cell.
+- **Draw nodes on grid** (D) shows the grid intersections as green points. Click one
+  to add a node there. Nodes on the Base story get fixed supports.
+- Use the **Story** box to work on one floor at a time (best in the **XY** plan view),
+  or **Nodes at all grid points** to fill the chosen story (or every story) at once.
+- Then connect nodes: select two nodes and **Add element** (E).
+
+### Building a model by hand
+
+**Add node** (N), **Add section**, **Add element** (E), **Add load** (L).
+Select two nodes before **Add element** to connect them; select nodes before
+**Add load** to load each of them.
+
+### Selecting and assigning properties
+
+- **Click** a member, node or load arrow in the 3D view (or an item in the Model tree)
+  to select it. Dragging still rotates the view.
+- **Ctrl+click** adds or removes items; click empty space or press **Esc** to clear.
+- The **Select** menu selects all members, nodes or loads, or only the loads on one
+  node (**Loads on one node...**) or on the selected nodes (Ctrl+L).
+- Change values in **Properties** and press **Apply**. With several items selected,
+  only the fields you change are applied, to all of them.
+
+### Importing an ETABS model
 
 - In ETABS: **File → Export → ETABS .e2k Text File**. Here: **File → Import ETABS
   model (.e2k)**, then tick the load patterns to include. Try it with
@@ -54,30 +103,78 @@ Importing an ETABS model:
   member ends) and self-weight. Units are converted to kN and m.
 - Not imported yet, and listed in the Output panel: walls and slabs, area loads,
   rigid diaphragms, end releases, insertion points, springs, masses and load
-  combinations. Check the imported model against ETABS before relying on it.
+  combinations. **Check the imported model against ETABS before relying on it.**
 
-Drawing on a grid (like ETABS):
+### Viewing
 
-- **Model → Grid data** (Ctrl+G) sets the X grid lines (A, B, C...), Y grid lines
-  (1, 2, 3...) and stories. Fill them with uniform spacing, then edit any cell.
-- **Draw nodes on grid** (D) shows the grid intersections as green points. Click one
-  to add a node there. Nodes on the Base story get fixed supports.
-- Use the **Story** box to work on one floor at a time (best in the **XY** plan view),
-  or **Nodes at all grid points** to fill the chosen story (or every story) at once.
+- **Grid** checkbox (G) and the grid dropdown choose which grid is shown.
+- **XY / YZ / ZX** look straight at a plane; **3D** (R) returns to the 3D view.
+- **Rotate** locks mouse rotation. Shift+drag pans, the wheel zooms.
 
-Selecting and assigning properties:
+### Conventions
 
-- **Click** a member or node in the 3D view (or an item in the Model tree) to select it.
-  Dragging still rotates the view.
-- **Ctrl+click** adds or removes items from the selection; click empty space or press
-  **Esc** to clear it. The **Select** menu selects all members, nodes or loads.
-- Change values in **Properties** and press **Apply**. With several items selected,
-  only the fields you change are applied, to all of them. For example, select
-  members, pick a different section, Apply.
-- Select two nodes, then **Add element** to connect them. Select nodes, then
-  **Add load** to load each of them.
+- Z is vertical. Use one consistent unit system (defaults assume kN and m).
+- Element orientation is chosen automatically:
+  - Beams and braces: local y is vertical, so **Iz resists gravity bending**.
+  - Columns: local z = global X, so **Iy resists lateral load in X** and Iz resists
+    lateral load in Y.
 
-### Dev mode (for working on the GUI's own code)
+## Project layout
+
+```
+opensees_gui/
+├── core/       model data, grid, JSON save/load, frame generator, ETABS import (no GUI code)
+├── codegen/    Model -> OpenSeesPy script
+├── gui/        PySide6 windows, 3D viewport, property panel, code panel, dialogs
+├── runner.py   runs a generated script in a separate process
+└── dev.py      dev mode: restarts the app when you save a file
+examples/       sample projects and a sample ETABS .e2k file
+tests/          pytest suite; checks generated scripts against hand calculations
+```
+
+## Roadmap
+
+Done so far:
+
+- [x] 3D modelling, selection and multi-assign
+- [x] Live OpenSeesPy code panel, export and run
+- [x] ETABS-style grid and stories; click grid points to add nodes
+- [x] ETABS `.e2k` import (frames)
+
+Next (good places to help):
+
+- [ ] Draw beams and columns by clicking between grid points
+- [ ] Undo / redo
+- [ ] Nodal masses and modal (eigen) analysis
+- [ ] Distributed (element) loads and load combinations
+- [ ] Rigid diaphragms and end releases (also for the ETABS import)
+- [ ] Nonlinear materials (Steel01/02, Concrete01/02) and fiber sections
+- [ ] Pushover and time-history analysis
+- [ ] Results: force diagrams, reactions table, mode shapes
+- [ ] Shell elements for slabs and walls
+- [ ] Windows / Mac / Linux installers
+
+## Contributing
+
+**Everyone is welcome to contribute**, whatever your background: structural
+engineers, students, researchers, and Python or Qt developers. You don't need to be
+an expert in both engineering and programming. Ways to help:
+
+- **Try it and report what breaks**: open an
+  [issue](https://github.com/poudelavik1/opensees-gui/issues) with the steps and, if
+  you can, the project file.
+- **Share test models**: ETABS `.e2k` files that don't import correctly are
+  especially useful (remove anything confidential first).
+- **Check the engineering**: compare results with hand calculations, ETABS, SAP2000
+  or plain OpenSees, and tell us where they differ.
+- **Write code**: pick an item from the roadmap or an open issue.
+- **Improve the docs**: tutorials, screenshots, translations, or fixing anything
+  unclear in this README.
+
+New to open source? Small pull requests and questions are welcome. Open an issue and
+ask. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to set up, test and send changes.
+
+### Dev mode (for working on the app's own code)
 
 ```bash
 python -m opensees_gui.dev examples/three_story_frame.osg.json
@@ -88,46 +185,11 @@ so your change appears within a second. If the app crashes, the error is printed
 and dev mode waits for your fix. Close the window or press Ctrl+C to stop.
 Restarting discards unsaved model edits, so pass a project file to reopen it each time.
 
-### Conventions
-
-- Z is vertical. Use one consistent unit system (defaults assume kN and m).
-- Element orientation is chosen automatically:
-  - Beams and braces: local y is vertical, so **Iz resists gravity bending**.
-  - Columns: local z = global X, so **Iy resists lateral load in X** and Iz resists lateral load in Y.
-
-## Project layout
-
-```
-opensees_gui/
-├── core/       model data, JSON save/load, frame generator (no GUI code)
-├── codegen/    Model -> OpenSeesPy script
-├── gui/        PySide6 windows, 3D viewport, property panel, dialogs
-└── runner.py   runs a generated script in a separate process
-examples/       sample projects
-tests/          pytest suite; checks generated scripts against hand calculations
-```
-
-## Running the tests
+### Running the tests
 
 ```bash
 python -m pytest
 ```
-
-## Roadmap
-
-- [ ] Draw elements by clicking two nodes in the viewport; snapping grid
-- [ ] Nodal masses and modal (eigen) analysis
-- [ ] Distributed (element) loads and load combinations
-- [ ] Nonlinear materials (Steel01/02, Concrete01/02) and fiber sections
-- [ ] Rigid diaphragms
-- [ ] Pushover and time-history analysis
-- [ ] Results: force diagrams, reactions table, mode shapes
-- [ ] Shell elements for slabs and walls
-- [ ] Windows/Mac/Linux installers
-
-## Contributing
-
-Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
