@@ -11,6 +11,8 @@ import math
 from dataclasses import asdict, dataclass, field, fields
 from typing import Dict, List, Optional, Tuple
 
+from .grid import GridSystem
+
 DOF_LABELS = ("Ux", "Uy", "Uz", "Rx", "Ry", "Rz")
 TRANSF_TYPES = ("Linear", "PDelta", "Corotational")
 
@@ -107,6 +109,7 @@ class Model:
         self.elements: Dict[int, Element] = {}
         self.loads: Dict[int, NodalLoad] = {}
         self.analysis = AnalysisSettings()
+        self.grid = GridSystem.uniform()  # ETABS-style drawing grid
 
     # ------------------------------------------------------------------ add
     @staticmethod
@@ -153,6 +156,22 @@ class Model:
                 return node
         return None
 
+    def add_node_at_grid(self, x, y, z, tol=1e-6) -> Tuple[Node, bool]:
+        """Node at a grid point; returns (node, created). Base-level nodes are fixed."""
+        node = self.find_node(x, y, z, tol)
+        if node:
+            return node, False
+        fixed = abs(z - self.grid.base_elevation) <= tol
+        return self.add_node(x, y, z, (1,) * 6 if fixed else None), True
+
+    def fill_grid_nodes(self, stories=None) -> List[Node]:
+        """Add a node at every empty grid intersection on the given stories (default all)."""
+        created = []
+        for point in self.grid.intersections(stories):
+            node, new = self.add_node_at_grid(*point)
+            if new:
+                created.append(node)
+        return created
     # --------------------------------------------------------------- remove
     def remove_node(self, tag: int) -> None:
         """Remove a node and every element and load attached to it."""
@@ -225,6 +244,7 @@ class Model:
             "elements": [asdict(e) for e in self.elements.values()],
             "loads": [asdict(l) for l in self.loads.values()],
             "analysis": asdict(self.analysis),
+            "grid": self.grid.to_dict(),
         }
 
     @classmethod
@@ -244,4 +264,8 @@ class Model:
             l = _coerce(NodalLoad, d)
             model.loads[l.tag] = l
         model.analysis = _coerce(AnalysisSettings, data.get("analysis", {}))
+        if "grid" in data:
+            model.grid = GridSystem.from_dict(data["grid"])
+        elif model.nodes:  # older files: grid through the existing nodes
+            model.grid = GridSystem.from_points(n.coords for n in model.nodes.values())
         return model

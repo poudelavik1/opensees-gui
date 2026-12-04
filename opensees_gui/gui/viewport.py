@@ -27,38 +27,32 @@ CLICK_PIXELS = 5  # mouse moving less than this between press and release is a c
 
 
 GRID_MODES = (  # (key, menu text)
+    ("grid", "Grid lines (A, B... / 1, 2... / stories)"),
     ("box", "3D grid box"),
     ("xy", "XY plane"),
     ("yz", "YZ plane"),
     ("zx", "ZX plane"),
-    ("structural", "Structural grid (A, B... / 1, 2...)"),
 )
 _PLANE_NORMAL = {"xy": 2, "yz": 0, "zx": 1}  # axis perpendicular to each plane
 
-
-def grid_label(i):
-    """0 -> A, 25 -> Z, 26 -> AA, ..."""
-    label = ""
-    i += 1
-    while i:
-        i, r = divmod(i - 1, 26)
-        label = chr(65 + r) + label
-    return label
+STORY_GRID_COLOR = "#c9d3dd"   # grid lines on upper stories
+BASE_GRID_COLOR = "#7d8b99"    # grid lines on the active / base story
+GRID_POINT_COLOR = "#2a9d8f"   # clickable grid intersections in "Draw nodes" mode
 
 
-def grid_coordinates(model, tol=1e-6):
-    """Distinct X and Y node coordinates and the base level, for the structural grid."""
-    def distinct(values):
-        out = []
-        for v in sorted(values):
-            if not out or v - out[-1] > tol:
-                out.append(v)
-        return out
+def scene_points(model):
+    """Node coordinates plus grid intersections: everything the view should fit."""
+    pts = [n.coords for n in model.nodes.values()]
+    if model.grid is not None:
+        pts += model.grid.intersections()
+    return np.array(pts, dtype=float).reshape(-1, 3)
 
-    nodes = list(model.nodes.values())
-    return (distinct(n.x for n in nodes), distinct(n.y for n in nodes),
-            min(n.z for n in nodes))
 
+def scene_size(model):
+    pts = scene_points(model)
+    if not len(pts):
+        return 1.0
+    return max(float(np.linalg.norm(pts.max(axis=0) - pts.min(axis=0))), 1.0)
 
 def nice_step(span, divisions=10):
     """Round grid spacing (1, 2 or 5 x 10^n) giving about `divisions` cells over span."""
@@ -77,7 +71,7 @@ def grid_box(model):
     The box snaps to whole grid steps and always contains the origin, so the
     axes start at (0, 0, 0) for models drawn from there.
     """
-    pts = np.array([n.coords for n in model.nodes.values()], dtype=float)
+    pts = scene_points(model)
     lo = np.minimum(pts.min(axis=0), 0.0)
     hi = pts.max(axis=0)
     step = nice_step(float((hi - lo).max()))
@@ -114,7 +108,8 @@ def normalize_selection(selection):
 
 
 class ModelViewport(QWidget):
-    # kind ("nodes" / "elements", or None for empty space), tag, additive (Ctrl held)
+    # kind ("nodes" / "elements" / "grid", or None for empty space), tag, additive.
+    # For "grid" the tag is the (x, y, z) of the clicked grid intersection.
     picked = Signal(object, object, bool)
 
     def __init__(self, parent=None):
@@ -129,7 +124,12 @@ class ModelViewport(QWidget):
         self.show_labels = True
         self.show_deformed = True
         self.show_grid = True
-        self.grid_mode = "box"  # one of GRID_MODES
+        self.grid_mode = "grid"  # one of GRID_MODES
+        self.add_node_mode = False  # clicking a grid point adds a node there
+        self.active_story = None    # Story to draw nodes on; None = every story
+        self._grid_actor = None
+        self._grid_points = []
+        self._load_meshes = []  # (actor, mesh) of the clickable load arrows
 
         self._node_actor = None
         self._node_tags = []
@@ -143,6 +143,9 @@ class ModelViewport(QWidget):
         self._element_picker = vtk.vtkCellPicker()
         self._element_picker.SetTolerance(0.008)
         self._element_picker.PickFromListOn()
+        self._grid_picker = vtk.vtkPointPicker()
+        self._grid_picker.SetTolerance(0.015)
+        self._grid_picker.PickFromListOn()
 
         # VTK's camera controls swallow the mouse-release event, so clicks are
         # detected from the Qt events of the 3D widget instead.
@@ -174,6 +177,13 @@ class ModelViewport(QWidget):
     def pick(self, x, y):
         """Return (kind, tag) of what is under display position (x, y)."""
         renderer = self.plotter.renderer
+        if self.add_node_mode and self._grid_actor is not None:
+            self._grid_picker.InitializePickList()
+            self._grid_picker.AddPickList(self._grid_actor)
+            if self._grid_picker.Pick(x, y, 0, renderer):
+                pid = self._grid_picker.GetPointId()
+                if 0 <= pid < len(self._grid_points):
+                    return "grid", self._grid_points[pid]
         if self._node_actor is not None:
             self._node_picker.InitializePickList()
             self._node_picker.AddPickList(self._node_actor)
@@ -181,6 +191,16 @@ class ModelViewport(QWidget):
                 pid = self._node_picker.GetPointId()
                 if 0 <= pid < len(self._node_tags):
                     return "nodes", self._node_tags[pid]
+        if self._load_meshes:
+            self._element_picker.InitializePickList()
+            for actor, _ in self._load_meshes:
+                self._element_picker.AddPickList(actor)
+            if self._element_picker.Pick(x, y, 0, renderer):
+                picked = self._element_picker.GetActor()
+                cid = self._element_picker.GetCellId()
+                for actor, mesh in self._load_meshes:
+                    if actor is picked and 0 <= cid < mesh.n_cells:
+                        return "loads", int(mesh.cell_data["load"][cid])
         if self._element_actor is not None:
             self._element_picker.InitializePickList()
             self._element_picker.AddPickList(self._element_actor)
@@ -203,25 +223,31 @@ class ModelViewport(QWidget):
         """Redraw everything. selection: (kind, tag) or a list of them."""
         p = self.plotter
         p.clear_actors()
-        self._node_actor = self._element_actor = None
-        self._node_tags, self._element_tags = [], []
+        self._node_actor = self._element_actor = self._grid_actor = None
+        self._node_tags, self._element_tags, self._grid_points = [], [], []
+        self._load_meshes = []
+        size = scene_size(model)
+        selection = normalize_selection(selection)
+
+        has_grid = model.grid is not None and model.grid.x and model.grid.y
+        if self.show_grid and has_grid and self.grid_mode == "grid":
+            self._draw_story_grid(model, size)
+        elif self.show_grid and len(scene_points(model)):
+            mode = self.grid_mode
+            self._draw_grid(model, _PLANE_NORMAL.values() if mode == "box"
+                            else [_PLANE_NORMAL[mode]])
+        if self.add_node_mode and has_grid:
+            self._draw_grid_points(model, size)
+
         if not model.nodes:
+            if reset_camera:
+                self.set_view("3d")
             p.render()
             return
 
         tags = sorted(model.nodes)
         index = {t: i for i, t in enumerate(tags)}
         points = np.array([model.nodes[t].coords for t in tags], dtype=float)
-        size = model.bounds_size()
-        selection = normalize_selection(selection)
-
-        if self.show_grid:
-            if self.grid_mode == "structural":
-                self._draw_structural_grid(model, size)
-            else:
-                mode = self.grid_mode
-                self._draw_grid(model, _PLANE_NORMAL.values() if mode == "box"
-                                else [_PLANE_NORMAL[mode]])
 
         # Members
         elems = [e for e in sorted(model.elements.values(), key=lambda e: e.tag)
@@ -242,8 +268,6 @@ class ModelViewport(QWidget):
                 sel_elements.update(e.tag for e in elems if e.section == tag)
             elif kind == "nodes":
                 sel_nodes.add(tag)
-            elif kind == "loads" and tag in model.loads:
-                sel_nodes.add(model.loads[tag].node)
         hl = [e for e in elems if e.tag in sel_elements]
         if hl:
             lines = np.hstack([[2, index[e.node_i], index[e.node_j]] for e in hl])
@@ -271,20 +295,28 @@ class ModelViewport(QWidget):
                 geom=cube, scale=False, orient=False)
             p.add_mesh(glyphs, color=SUPPORT_COLOR, pickable=False)
 
-        # Point loads (forces only)
-        starts, dirs = [], []
-        for load in model.loads.values():
+        # Point loads (forces only). Each arrow is clickable and selects its load.
+        sel_loads = {tag for kind, tag in selection if kind == "loads"}
+        arrows = {False: [], True: []}  # selected? -> arrow meshes
+        for load in sorted(model.loads.values(), key=lambda l: l.tag):
             if load.node not in model.nodes:
                 continue
             f = np.array([load.Fx, load.Fy, load.Fz])
             norm = np.linalg.norm(f)
             if norm > 0:
                 d = f / norm
-                starts.append(np.array(model.nodes[load.node].coords) - d * 0.08 * size)
-                dirs.append(d)
-        if starts:
-            p.add_arrows(np.array(starts), np.array(dirs), mag=0.08 * size,
-                         color=LOAD_COLOR, pickable=False)
+                length = (0.11 if load.tag in sel_loads else 0.08) * size  # selected: bigger
+                start = np.array(model.nodes[load.node].coords) - d * length
+                arrow = pv.Arrow(start=start, direction=d, scale=length)
+                arrow.cell_data["load"] = np.full(arrow.n_cells, load.tag)
+                arrows[load.tag in sel_loads].append(arrow)
+        self._load_meshes = []
+        for selected, meshes in arrows.items():
+            if meshes:
+                mesh = pv.merge(meshes) if len(meshes) > 1 else meshes[0]
+                actor = p.add_mesh(mesh, color=SELECTED_COLOR if selected else LOAD_COLOR,
+                                   pickable=True)
+                self._load_meshes.append((actor, mesh))
 
         # Deformed shape
         if results and self.show_deformed and elems:
@@ -359,37 +391,81 @@ class ModelViewport(QWidget):
             p.add_point_labels(np.array(tick_pts), tick_labels, font_size=9,
                                point_size=1, shape_opacity=0.0, text_color=AXIS_COLOR,
                                always_visible=True, pickable=False)
-    def _draw_structural_grid(self, model, size):
-        """Dashed plan grid through every distinct node X and Y, at the base level.
+    def _story_levels(self, model):
+        """Stories to draw on: the active one, or all of them."""
+        stories = model.grid.stories
+        if self.active_story is not None:
+            stories = [s for s in stories if s.name == self.active_story] or stories
+        return stories
 
-        Lines of constant X are labelled A, B, C...; lines of constant Y 1, 2, 3...
-        """
-        p = self.plotter
-        xs, ys, z = grid_coordinates(model)
-        margin = 0.12 * size
-        x0, x1 = xs[0] - margin, xs[-1] + margin
-        y0, y1 = ys[0] - margin, ys[-1] + margin
-        starts = [(x, y0, z) for x in xs] + [(x0, y, z) for y in ys]
-        ends = [(x, y1, z) for x in xs] + [(x1, y, z) for y in ys]
-        dash = size / 80
-        points, cells = dashed_lines(starts, ends, dash, dash * 0.7)
-        if len(points):
-            p.add_mesh(pv.PolyData(points, lines=cells), color="#8a8a8a",
-                       line_width=1.5, pickable=False)
+    def _draw_story_grid(self, model, size):
+        """ETABS-style grid: dashed X and Y grid lines on each story, vertical lines
+        at the intersections, grid bubbles (A, B... / 1, 2...) and story names."""
+        p, g = self.plotter, model.grid
+        xs = [l.ordinate for l in g.x]
+        ys = [l.ordinate for l in g.y]
+        margin = 0.08 * size
+        x0, x1 = min(xs) - margin, max(xs) + margin
+        y0, y1 = min(ys) - margin, max(ys) + margin
+        dash = size / 90
+        base = g.base_elevation
+        levels = self._story_levels(model)
+        strong = {s.elevation for s in levels} if self.active_story else {base}
 
-        # Grid bubbles just past the end of each line, with the coordinate
-        pad = 0.04 * size
-        label_points, labels = [], []
-        for i, x in enumerate(xs):
-            label_points.append((x, y0 - pad, z))
-            labels.append(f"{grid_label(i)}\nx={x:g}")
-        for i, y in enumerate(ys):
-            label_points.append((x0 - pad, y, z))
-            labels.append(f"{i + 1}\ny={y:g}")
-        p.add_point_labels(np.array(label_points, float), labels, font_size=10,
-                           point_size=1, shape_color="white", shape_opacity=0.8,
-                           text_color="#444444", always_visible=True, pickable=False)
+        def plan_lines(z):
+            return ([(x, y0, z) for x in xs] + [(x0, y, z) for y in ys],
+                    [(x, y1, z) for x in xs] + [(x1, y, z) for y in ys])
 
+        for color, width, zs in ((STORY_GRID_COLOR, 1.0,
+                                  [s.elevation for s in g.stories if s.elevation not in strong]),
+                                 (BASE_GRID_COLOR, 1.6, sorted(strong))):
+            starts, ends = [], []
+            for z in zs:
+                s, e = plan_lines(z)
+                starts += s
+                ends += e
+            points, cells = dashed_lines(starts, ends, dash, dash * 0.7)
+            if len(points):
+                p.add_mesh(pv.PolyData(points, lines=cells), color=color,
+                           line_width=width, pickable=False)
+
+        # Vertical grid lines through every intersection, bottom to top story
+        top = max(s.elevation for s in g.stories)
+        if top > base:
+            starts = [(x, y, base) for x in xs for y in ys]
+            ends = [(x, y, top) for x in xs for y in ys]
+            points, cells = dashed_lines(starts, ends, dash, dash * 1.5)
+            p.add_mesh(pv.PolyData(points, lines=cells), color=STORY_GRID_COLOR,
+                       line_width=1.0, pickable=False)
+
+        # Grid bubbles at the outer end of each line, on the lowest drawn story
+        z = min(strong)
+        pad = 0.035 * size
+        bubble_pts = [(l.ordinate, y0 - pad, z) for l in g.x] + \
+                     [(x0 - pad, l.ordinate, z) for l in g.y]
+        bubbles = [l.label for l in g.x] + [l.label for l in g.y]
+        p.add_point_labels(np.array(bubble_pts, float), bubbles, font_size=12, bold=True,
+                           point_size=1, shape="rounded_rect", shape_color="white",
+                           shape_opacity=1.0, text_color=AXIS_COLOR,
+                           always_visible=True, pickable=False)
+
+        # Story names and elevations, at the far corner
+        story_pts = [(x1 + pad, y0, s.elevation) for s in g.stories]
+        story_txt = [f"{s.name}  {s.elevation:g}" for s in g.stories]
+        p.add_point_labels(np.array(story_pts, float), story_txt, font_size=10,
+                           point_size=1, shape_opacity=0.0, text_color="#555555",
+                           always_visible=True, pickable=False)
+
+    def _draw_grid_points(self, model, size):
+        """Clickable grid intersections for "Draw nodes" mode."""
+        pts = model.grid.intersections(self._story_levels(model))
+        free = [pt for pt in pts if model.find_node(*pt) is None]
+        if not free:
+            return
+        self._grid_points = free
+        self._grid_actor = self.plotter.add_mesh(
+            pv.PolyData(np.array(free, float)), color=GRID_POINT_COLOR, point_size=11,
+            render_points_as_spheres=True, opacity=0.55, pickable=True)
     # ------------------------------------------------------------ camera
     def set_view(self, view):
         """Look straight at a plane ("xy", "yz", "zx") without perspective, or "3d"."""

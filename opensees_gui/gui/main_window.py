@@ -6,7 +6,8 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox,
-                               QDockWidget, QFileDialog, QLabel, QToolButton,
+                               QDockWidget, QFileDialog, QInputDialog, QLabel,
+                               QToolButton,
                                QMainWindow, QMessageBox, QPlainTextEdit,
                                QTreeWidget, QTreeWidgetItem)
 
@@ -18,6 +19,7 @@ from ..core.model import Model
 from ..runner import run_script
 from .code_panel import CodePanel
 from .dialogs import AddElementDialog, AddNodeDialog, FrameGeneratorDialog
+from .grid_dialog import GridDialog
 from .property_panel import PropertyPanel
 from .viewport import GRID_MODES, ModelViewport
 
@@ -99,13 +101,21 @@ class MainWindow(QMainWindow):
         model_menu = self.menuBar().addMenu("&Model")
         self.act_frame = a("Generate 3D &frame...", self.generate_frame,
                            tip="Create a regular building frame")
+        self.act_grid_data = a("&Grid data...", self.edit_grid, "Ctrl+G",
+                               "Grid lines and stories, like ETABS")
+        self.act_draw_nodes = a("&Draw nodes on grid", self._toggle_draw_nodes, "D",
+                                "Click grid intersections to add nodes")
+        self.act_draw_nodes.setCheckable(True)
+        self.act_fill_grid = a("Nodes at all grid &points", self.fill_grid_nodes,
+                               tip="Add a node at every empty grid intersection")
         self.act_node = a("Add &node...", self.add_node, "N")
         self.act_section = a("Add &section", self.add_section)
         self.act_element = a("Add &element...", self.add_element, "E")
         self.act_load = a("Add &load", self.add_load, "L")
         self.act_delete = a("&Delete selected", self.delete_selected, QKeySequence.Delete)
         self.act_check = a("&Check model", self.check_model)
-        for act in (self.act_frame, None, self.act_node, self.act_section, self.act_element,
+        for act in (self.act_frame, None, self.act_grid_data, self.act_draw_nodes,
+                    self.act_fill_grid, None, self.act_node, self.act_section, self.act_element,
                     self.act_load, None, self.act_delete, self.act_check):
             model_menu.addSeparator() if act is None else model_menu.addAction(act)
 
@@ -113,6 +123,10 @@ class MainWindow(QMainWindow):
         select_menu.addAction(a("All &members", lambda: self.select_all("elements"), "Ctrl+M"))
         select_menu.addAction(a("All &nodes", lambda: self.select_all("nodes"), "Ctrl+Shift+N"))
         select_menu.addAction(a("All &loads", lambda: self.select_all("loads")))
+        select_menu.addAction(a("Loads on &one node...", self.select_loads_of_one_node,
+                                tip="Pick a node and select only its load(s)"))
+        select_menu.addAction(a("Loads on selected &node(s)", self.select_loads_of_nodes,
+                                "Ctrl+L", "Select only the loads acting on the selected nodes"))
         select_menu.addSeparator()
         select_menu.addAction(a("&Clear selection", lambda: self.set_selection([]), "Esc"))
 
@@ -147,8 +161,12 @@ class MainWindow(QMainWindow):
                     self.act_delete, None, self.act_check, self.act_export, self.act_run):
             tb.addSeparator() if act is None else tb.addAction(act)
 
+        # Second row: grid and view controls
+        self.addToolBarBreak()
+        tb = self.addToolBar("Grid and view")
+        tb.setObjectName("GridToolbar")
+
         # Grid on/off checkbox, kept in step with View > Grid
-        tb.addSeparator()
         self.grid_check = QCheckBox("Grid")
         self.grid_check.setToolTip("Show the dashed grid coordinate system (G)")
         self.grid_check.setChecked(True)
@@ -177,6 +195,17 @@ class MainWindow(QMainWindow):
             btn.clicked.connect(lambda _=False, v=view: self.viewport.set_view(v))
             tb.addWidget(btn)
 
+        # ETABS-style grid: edit it, draw nodes on it, choose the story
+        tb.addSeparator()
+        grid_tb = tb
+        grid_tb.addAction(self.act_grid_data)
+        grid_tb.addAction(self.act_draw_nodes)
+        grid_tb.addWidget(QLabel(" Story: "))
+        self.story_combo = QComboBox()
+        self.story_combo.setToolTip("Story to draw nodes on (and to highlight in the grid)")
+        self.story_combo.currentIndexChanged.connect(self._story_changed)
+        grid_tb.addWidget(self.story_combo)
+        grid_tb.addAction(self.act_fill_grid)
     # -------------------------------------------------------------- state
     def model_changed(self, keep_selection=False):
         self.dirty = True
@@ -185,6 +214,7 @@ class MainWindow(QMainWindow):
 
     def refresh(self, keep_selection=True, reset_camera=False):
         selection = self.selected_items() if keep_selection else []
+        self._refresh_story_combo()
         self._rebuild_tree()
         self.set_selection(selection, redraw=False)
         self.viewport.draw(self.model, self.selected_items(), self.results, reset_camera)
@@ -275,6 +305,42 @@ class MainWindow(QMainWindow):
     def select_all(self, key):
         self.set_selection([(key, tag) for tag in sorted(getattr(self.model, key))])
 
+    def select_loads_of_one_node(self):
+        """Ask for one node and select only the loads acting on it."""
+        loaded = sorted({l.node for l in self.model.loads.values() if l.node in self.model.nodes})
+        if not loaded:
+            QMessageBox.information(self, "Select loads", "The model has no loads.")
+            return
+        items = []
+        for tag in loaded:
+            n = self.model.nodes[tag]
+            count = sum(1 for l in self.model.loads.values() if l.node == tag)
+            where = self.model.grid.name_of(n.x, n.y, n.z)
+            items.append(f"Node {tag}  ({n.x:g}, {n.y:g}, {n.z:g})"
+                         + (f"  {where}" if where else "") + f"  - {count} load(s)")
+        current = next((t for k, t in self.selected_items() if k == "nodes"), None)
+        start = loaded.index(current) if current in loaded else 0
+        choice, ok = QInputDialog.getItem(self, "Loads on one node",
+                                          "Select the load(s) of node:", items, start, False)
+        if ok:
+            tag = loaded[items.index(choice)]
+            self.set_selection([("loads", l.tag) for l in
+                                sorted(self.model.loads.values(), key=lambda l: l.tag)
+                                if l.node == tag])
+
+    def select_loads_of_nodes(self):
+        """Replace a node selection with the loads acting on those nodes."""
+        nodes = {t for k, t in self.selected_items() if k == "nodes"}
+        if not nodes:
+            self._print("Select one or more nodes first, then Select > Loads on selected node(s).")
+            return
+        loads = [("loads", l.tag) for l in sorted(self.model.loads.values(), key=lambda l: l.tag)
+                 if l.node in nodes]
+        if not loads:
+            self._print(f"No loads on node(s) {sorted(nodes)}.")
+            return
+        self.set_selection(loads)
+
     def _selection_changed(self, redraw=True):
         items = self.selected_items()
         objs = [getattr(self.model, k)[t] for k, t in items]
@@ -291,12 +357,66 @@ class MainWindow(QMainWindow):
         self._selection_changed()
 
     def _on_viewport_pick(self, kind, tag, additive):
+        if kind == "grid":
+            self.add_node_at_grid(*tag)
+            return
         if kind is None:
             if not additive:
                 self.set_selection([])
             return
         self.select(kind, tag, add=additive)
 
+    # ------------------------------------------------------------ grid
+    def _refresh_story_combo(self):
+        current = self.story_combo.currentData()
+        self.story_combo.blockSignals(True)
+        self.story_combo.clear()
+        self.story_combo.addItem("All stories", None)
+        for s in reversed(self.model.grid.stories):  # top first, like ETABS
+            self.story_combo.addItem(f"{s.name}  ({s.elevation:g})", s.name)
+        index = self.story_combo.findData(current)
+        self.story_combo.setCurrentIndex(max(index, 0))
+        self.story_combo.blockSignals(False)
+        self.viewport.active_story = self.story_combo.currentData()
+
+    def _story_changed(self, _index):
+        self.viewport.active_story = self.story_combo.currentData()
+        self.viewport.draw(self.model, self.selected_items(), self.results)
+
+    def _toggle_draw_nodes(self, on):
+        self.viewport.add_node_mode = on
+        if on:
+            self._print("Draw nodes: click a green grid point to add a node there "
+                        "(nodes on the Base story are fixed). Pick a story to work on one "
+                        "floor at a time. Press D again to stop.")
+        self.viewport.draw(self.model, self.selected_items(), self.results)
+
+    def edit_grid(self):
+        dlg = GridDialog(self.model.grid, self)
+        if dlg.exec():
+            self.model.grid = dlg.grid()
+            self.dirty = True
+            self.refresh(reset_camera=not self.model.nodes)
+            g = self.model.grid
+            self._print(f"Grid: {len(g.x)} X lines, {len(g.y)} Y lines, "
+                        f"{len(g.stories) - 1} stories above Base.")
+
+    def add_node_at_grid(self, x, y, z):
+        node, created = self.model.add_node_at_grid(x, y, z)
+        where = self.model.grid.name_of(x, y, z)
+        if created:
+            self.model_changed()
+            self._print(f"Node {node.tag} at {where} ({x:g}, {y:g}, {z:g})"
+                        + ("  [fixed support]" if node.is_supported else ""))
+        self.select("nodes", node.tag)
+
+    def fill_grid_nodes(self):
+        story = self.story_combo.currentData()
+        stories = [s for s in self.model.grid.stories if s.name == story] if story else None
+        created = self.model.fill_grid_nodes(stories)
+        self.model_changed()
+        self._print(f"Added {len(created)} node(s) at grid points"
+                    + (f" on {story}." if story else " on every story."))
     def _toggle_labels(self, on):
         self.viewport.show_labels = on
         self.viewport.draw(self.model, self.selected_items(), self.results)

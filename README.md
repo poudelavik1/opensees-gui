@@ -43,6 +43,15 @@ Quick start: **Model → Generate 3D frame**, then **Analysis → Run** (F5), th
 Building a model by hand: **Add node** (N), **Add section**, **Add element** (E),
 **Add load** (L).
 
+Drawing on a grid (like ETABS):
+
+- **Model → Grid data** (Ctrl+G) sets the X grid lines (A, B, C...), Y grid lines
+  (1, 2, 3...) and stories. Fill them with uniform spacing, then edit any cell.
+- **Draw nodes on grid** (D) shows the grid intersections as green points. Click one
+  to add a node there. Nodes on the Base story get fixed supports.
+- Use the **Story** box to work on one floor at a time (best in the **XY** plan view),
+  or **Nodes at all grid points** to fill the chosen story (or every story) at once.
+
 Selecting and assigning properties:
 
 - **Click** a member or node in the 3D view (or an item in the Model tree) to select it.

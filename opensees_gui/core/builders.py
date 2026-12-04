@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from .grid import GridSystem
 from .model import Model
 
 
@@ -30,6 +31,8 @@ class FrameParameters:
 def build_frame(p: FrameParameters) -> Model:
     """A regular 3D moment frame with fixed bases. Z is vertical."""
     m = Model()
+    m.grid = GridSystem.uniform(p.bays_x + 1, p.bay_width_x, p.bays_y + 1, p.bay_width_y,
+                                p.stories, p.story_height)
     col = m.add_section(name="Column", E=p.E, G=p.G, A=p.column_A,
                         Iy=p.column_Iy, Iz=p.column_Iz, J=p.column_J)
     beam = m.add_section(name="Beam", E=p.E, G=p.G, A=p.beam_A,
