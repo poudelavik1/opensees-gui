@@ -1,0 +1,32 @@
+"""Run a generated script with OpenSeesPy in a separate Python process."""
+
+import json
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+
+@dataclass
+class RunResult:
+    ok: bool
+    stdout: str
+    stderr: str
+    results: Optional[dict]
+
+
+def run_script(script_path, timeout: float = 600) -> RunResult:
+    script_path = Path(script_path)
+    results_path = script_path.with_name(script_path.stem + "_results.json")
+    if results_path.exists():
+        results_path.unlink()
+    proc = subprocess.run(
+        [sys.executable, str(script_path)],
+        cwd=script_path.parent, capture_output=True, text=True, timeout=timeout,
+    )
+    results = None
+    if results_path.exists():
+        results = json.loads(results_path.read_text())
+    ok = proc.returncode == 0 and bool(results and results.get("ok"))
+    return RunResult(ok, proc.stdout, proc.stderr, results)

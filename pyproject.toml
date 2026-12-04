@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "opensees-gui"
+dynamic = ["version"]
+description = "Draw a structure, assign properties, and generate an OpenSeesPy script."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = [
+    "PySide6>=6.6",
+    "pyvista>=0.43",
+    "pyvistaqt>=0.11",
+    "numpy>=1.24",
+    "openseespy>=3.5",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+opensees-gui = "opensees_gui.gui.app:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "opensees_gui.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["opensees_gui*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

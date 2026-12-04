@@ -1,0 +1,90 @@
+# OpenSees GUI
+
+An open-source desktop application for building 3D structural models visually and
+turning them into ready-to-run [OpenSeesPy](https://openseespydoc.readthedocs.io/) scripts.
+
+**Draw → assign properties → export `model.py` → run → see the deformed shape.**
+
+> Status: early skeleton (v0.1). Elastic 3D frames with nodal loads and linear static analysis.
+
+## Features
+
+- 3D viewport (PyVista/VTK): rotate, zoom, click nodes to select them
+- Model tree and property panel for nodes, sections, elements and loads
+- Supports (6 DOF fixity), elastic beam-column sections, nodal forces and moments
+- "Generate 3D frame" for regular multi-storey buildings
+- Model check (missing supports, zero-length or unconnected members, ...)
+- Export a clean, commented OpenSeesPy script that runs on its own
+- Run the analysis from the GUI and view the deformed shape
+- Projects saved as readable JSON (`*.osg.json`)
+
+## Installation
+
+Requires Python 3.10 or newer.
+
+```bash
+git clone <your-repo-url> opensees-gui
+cd opensees-gui
+python -m pip install -e .[dev]
+```
+
+## Usage
+
+```bash
+python -m opensees_gui                       # start the app
+python -m opensees_gui examples/three_story_frame.osg.json
+```
+
+Quick start: **Model → Generate 3D frame**, then **Analysis → Run** (F5), then
+**File → Export OpenSeesPy script** (Ctrl+E).
+
+Building a model by hand: **Add node** (N), **Add section**, **Add element** (E),
+**Add load** (L). Select any item in the tree or click a node in the 3D view to
+edit it in the Properties panel, then press **Apply**.
+
+### Conventions
+
+- Z is vertical. Use one consistent unit system (defaults assume kN and m).
+- Element orientation is chosen automatically:
+  - Beams and braces: local y is vertical, so **Iz resists gravity bending**.
+  - Columns: local z = global X, so **Iy resists lateral load in X** and Iz resists lateral load in Y.
+
+## Project layout
+
+```
+opensees_gui/
+├── core/       model data, JSON save/load, frame generator (no GUI code)
+├── codegen/    Model -> OpenSeesPy script
+├── gui/        PySide6 windows, 3D viewport, property panel, dialogs
+└── runner.py   runs a generated script in a separate process
+examples/       sample projects
+tests/          pytest suite; checks generated scripts against hand calculations
+```
+
+## Running the tests
+
+```bash
+python -m pytest
+```
+
+## Roadmap
+
+- [ ] Draw elements by clicking two nodes in the viewport; snapping grid
+- [ ] Nodal masses and modal (eigen) analysis
+- [ ] Distributed (element) loads and load combinations
+- [ ] Nonlinear materials (Steel01/02, Concrete01/02) and fiber sections
+- [ ] Rigid diaphragms
+- [ ] Pushover and time-history analysis
+- [ ] Results: force diagrams, reactions table, mode shapes
+- [ ] Shell elements for slabs and walls
+- [ ] Windows/Mac/Linux installers
+
+## Contributing
+
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+MIT, see [LICENSE](LICENSE). This covers the GUI's source code only.
+OpenSees and OpenSeesPy are separate software, installed separately, and
+distributed under their own license by the Regents of the University of California.
