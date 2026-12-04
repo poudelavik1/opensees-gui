@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
 
 from ..codegen import generate_script
 from ..core.model import Model
+from .viewport import normalize_selection
 
 CHANGED_COLOR = QColor("#d8f3dc")
 SELECTED_COLOR = QColor("#ffe8d6")
@@ -110,7 +111,8 @@ class CodePanel(QWidget):
         self.show_selection(model, selection)
 
     def show_selection(self, model: Model, selection):
-        self._selected_lines = self._lines_for(selection) if selection else []
+        items = normalize_selection(selection)
+        self._selected_lines = sorted({n for item in items for n in self._lines_for(item)})
         if self._selected_lines:
             self._scroll_to(self._selected_lines[0])
         self._apply_highlights()

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtWidgets import (QApplication, QDockWidget, QFileDialog,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDockWidget, QFileDialog,
                                QMainWindow, QMessageBox, QPlainTextEdit,
                                QTreeWidget, QTreeWidgetItem)
 
@@ -35,10 +35,11 @@ class MainWindow(QMainWindow):
 
         self.viewport = ModelViewport(self)
         self.setCentralWidget(self.viewport)
-        self.viewport.node_clicked.connect(lambda tag: self.select("nodes", tag))
+        self.viewport.picked.connect(self._on_viewport_pick)
 
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
+        self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.tree.itemSelectionChanged.connect(self._on_tree_selection)
         self._dock(self.tree, "Model", Qt.LeftDockWidgetArea)
 
@@ -107,6 +108,13 @@ class MainWindow(QMainWindow):
                     self.act_load, None, self.act_delete, self.act_check):
             model_menu.addSeparator() if act is None else model_menu.addAction(act)
 
+        select_menu = self.menuBar().addMenu("&Select")
+        select_menu.addAction(a("All &members", lambda: self.select_all("elements"), "Ctrl+M"))
+        select_menu.addAction(a("All &nodes", lambda: self.select_all("nodes"), "Ctrl+Shift+N"))
+        select_menu.addAction(a("All &loads", lambda: self.select_all("loads")))
+        select_menu.addSeparator()
+        select_menu.addAction(a("&Clear selection", lambda: self.set_selection([]), "Esc"))
+
         analysis_menu = self.menuBar().addMenu("&Analysis")
         self.act_run = a("&Run static analysis", self.run_analysis, "F5")
         analysis_menu.addAction(self.act_run)
@@ -139,14 +147,11 @@ class MainWindow(QMainWindow):
         self.refresh(keep_selection=keep_selection)
 
     def refresh(self, keep_selection=True, reset_camera=False):
-        selection = self.current_selection() if keep_selection else None
+        selection = self.selected_items() if keep_selection else []
         self._rebuild_tree()
-        if selection:
-            self.select(*selection, redraw=False)
-        else:
-            self.properties.show_object(self.model, None)
-        self.viewport.draw(self.model, self.current_selection(), self.results, reset_camera)
-        self.code_panel.update_code(self.model, self.current_selection())
+        self.set_selection(selection, redraw=False)
+        self.viewport.draw(self.model, self.selected_items(), self.results, reset_camera)
+        self.code_panel.update_code(self.model, self.selected_items())
         name =self.path.name if self.path else "Untitled"
         self.setWindowTitle(f"{name}{' *' if self.dirty else ''} - OpenSees GUI")
         self.statusBar().showMessage(
@@ -181,42 +186,87 @@ class MainWindow(QMainWindow):
             return f"{obj.tag}: node {obj.node}  {forces or '(zero)'}"
         return str(obj.tag)
 
-    def current_selection(self):
-        items = self.tree.selectedItems()
-        if not items:
-            return None
-        key, tag = items[0].data(0, Qt.UserRole)
-        return (key, tag) if tag is not None else None
+    # ---------------------------------------------------------- selection
+    def selected_items(self):
+        """All selected (kind, tag) pairs, in model-tree order."""
+        out = []
+        for i in range(self.tree.topLevelItemCount()):
+            group = self.tree.topLevelItem(i)
+            for j in range(group.childCount()):
+                child = group.child(j)
+                if child.isSelected():
+                    out.append(child.data(0, Qt.UserRole))
+        return out
 
-    def select(self, key, tag, redraw=True):
+    def current_selection(self):
+        items = self.selected_items()
+        return items[0] if items else None
+
+    def _tree_item(self, key, tag):
         for i in range(self.tree.topLevelItemCount()):
             group = self.tree.topLevelItem(i)
             for j in range(group.childCount()):
                 child = group.child(j)
                 if child.data(0, Qt.UserRole) == (key, tag):
-                    self.tree.blockSignals(True)
-                    self.tree.setCurrentItem(child)
-                    self.tree.blockSignals(False)
-                    self.properties.show_object(self.model, getattr(self.model, key)[tag])
-                    if redraw:
-                        self.viewport.draw(self.model, (key, tag), self.results)
-                        self.code_panel.show_selection(self.model, (key, tag))
-                    return
+                    return child
+        return None
+
+    def set_selection(self, items, redraw=True):
+        self.tree.blockSignals(True)
+        self.tree.clearSelection()
+        first = None
+        for key, tag in items:
+            child = self._tree_item(key, tag)
+            if child is not None:
+                child.setSelected(True)
+                child.parent().setExpanded(True)
+                first = first or child
+        if first is not None:
+            self.tree.scrollToItem(first)
+        self.tree.blockSignals(False)
+        self._selection_changed(redraw)
+
+    def select(self, key, tag, add=False):
+        """Select one item; with add=True toggle it in the current selection."""
+        items = self.selected_items() if add else []
+        if (key, tag) in items:
+            items.remove((key, tag))
+        else:
+            items.append((key, tag))
+        self.set_selection(items)
+
+    def select_all(self, key):
+        self.set_selection([(key, tag) for tag in sorted(getattr(self.model, key))])
+
+    def _selection_changed(self, redraw=True):
+        items = self.selected_items()
+        objs = [getattr(self.model, k)[t] for k, t in items]
+        self.properties.show_objects(self.model, objs)
+        if redraw:
+            self.viewport.draw(self.model, items, self.results)
+            self.code_panel.show_selection(self.model, items)
+        if items:
+            kinds = {k for k, _ in items}
+            self.statusBar().showMessage(
+                f"{len(items)} selected" + ("" if len(kinds) == 1 else " (mixed kinds)"))
 
     def _on_tree_selection(self):
-        sel = self.current_selection()
-        obj = getattr(self.model, sel[0])[sel[1]] if sel else None
-        self.properties.show_object(self.model, obj)
-        self.viewport.draw(self.model, sel, self.results)
-        self.code_panel.show_selection(self.model, sel)
+        self._selection_changed()
+
+    def _on_viewport_pick(self, kind, tag, additive):
+        if kind is None:
+            if not additive:
+                self.set_selection([])
+            return
+        self.select(kind, tag, add=additive)
 
     def _toggle_labels(self, on):
         self.viewport.show_labels = on
-        self.viewport.draw(self.model, self.current_selection(), self.results)
+        self.viewport.draw(self.model, self.selected_items(), self.results)
 
     def _toggle_deformed(self, on):
         self.viewport.show_deformed = on
-        self.viewport.draw(self.model, self.current_selection(), self.results)
+        self.viewport.draw(self.model, self.selected_items(), self.results)
 
     def _print(self, text):
         self.log.appendPlainText(text)
@@ -259,9 +309,10 @@ class MainWindow(QMainWindow):
             return
         if not self.model.sections:
             self.model.add_section()
-        sel = self.current_selection()
-        node_i = sel[1] if sel and sel[0] == "nodes" else None
-        dlg = AddElementDialog(self.model, self, node_i=node_i)
+        nodes = [t for k, t in self.selected_items() if k == "nodes"]
+        dlg = AddElementDialog(self.model, self,
+                               node_i=nodes[0] if nodes else None,
+                               node_j=nodes[1] if len(nodes) > 1 else None)
         if dlg.exec():
             try:
                 element = self.model.add_element(*dlg.values())
@@ -275,24 +326,28 @@ class MainWindow(QMainWindow):
         if not self.model.nodes:
             QMessageBox.information(self, "Add load", "Add a node first.")
             return
-        sel = self.current_selection()
-        node = sel[1] if sel and sel[0] == "nodes" else min(self.model.nodes)
-        load = self.model.add_load(node)
+        nodes = [t for k, t in self.selected_items() if k == "nodes"] or [min(self.model.nodes)]
+        loads = [self.model.add_load(n) for n in nodes]
         self.model_changed()
-        self.select("loads", load.tag)
-        self._print(f"Load {load.tag} added at node {node}. Set its values in Properties.")
+        self.set_selection([("loads", l.tag) for l in loads])
+        self._print(f"{len(loads)} load(s) added at node(s) {nodes}. "
+                    "Set their values in Properties and press Apply.")
 
     def delete_selected(self):
-        sel = self.current_selection()
-        if not sel:
+        items = self.selected_items()
+        if not items:
             return
-        key, tag = sel
-        try:
-            {"nodes": self.model.remove_node, "sections": self.model.remove_section,
-             "elements": self.model.remove_element, "loads": self.model.remove_load}[key](tag)
-        except ValueError as exc:
-            QMessageBox.warning(self, "Delete", str(exc))
-            return
+        remove = {"nodes": self.model.remove_node, "sections": self.model.remove_section,
+                  "elements": self.model.remove_element, "loads": self.model.remove_load}
+        order = {"loads": 0, "elements": 1, "nodes": 2, "sections": 3}
+        errors = []
+        for key, tag in sorted(items, key=lambda kt: order[kt[0]]):
+            try:
+                remove[key](tag)
+            except ValueError as exc:
+                errors.append(str(exc))
+        if errors:
+            QMessageBox.warning(self, "Delete", "\n".join(errors))
         self.model_changed()
 
     def check_model(self):
@@ -347,7 +402,7 @@ class MainWindow(QMainWindow):
             self._print(result.stderr.rstrip())
         if result.ok:
             self.results = result.results
-            self.viewport.draw(self.model, self.current_selection(), self.results)
+            self.viewport.draw(self.model, self.selected_items(), self.results)
         else:
             QMessageBox.warning(self, "Run analysis",
                                 "The analysis did not finish. See the Output panel.")

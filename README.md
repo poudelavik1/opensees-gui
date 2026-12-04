@@ -41,8 +41,19 @@ Quick start: **Model → Generate 3D frame**, then **Analysis → Run** (F5), th
 **File → Export OpenSeesPy script** (Ctrl+E).
 
 Building a model by hand: **Add node** (N), **Add section**, **Add element** (E),
-**Add load** (L). Select any item in the tree or click a node in the 3D view to
-edit it in the Properties panel, then press **Apply**.
+**Add load** (L).
+
+Selecting and assigning properties:
+
+- **Click** a member or node in the 3D view (or an item in the Model tree) to select it.
+  Dragging still rotates the view.
+- **Ctrl+click** adds or removes items from the selection; click empty space or press
+  **Esc** to clear it. The **Select** menu selects all members, nodes or loads.
+- Change values in **Properties** and press **Apply**. With several items selected,
+  only the fields you change are applied, to all of them. For example, select
+  members, pick a different section, Apply.
+- Select two nodes, then **Add element** to connect them. Select nodes, then
+  **Add load** to load each of them.
 
 ### Dev mode (for working on the GUI's own code)
 
