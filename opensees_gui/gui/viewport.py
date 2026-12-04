@@ -24,6 +24,23 @@ GRID_COLOR = "#9cc9ea"   # dashed grid on the three walls
 AXIS_COLOR = "#1f6fb5"   # x, y, z axes along the edges of the grid box
 
 CLICK_PIXELS = 5  # mouse moving less than this between press and release is a click
+DEG_PER_PIXEL = 0.4  # locked rotation speed
+
+ROTATION_LOCKS = (  # (key, menu text)
+    (None, "Free"),
+    ("turntable", "Z up (turntable)"),
+    ("x", "About X only"),
+    ("y", "About Y only"),
+    ("z", "About Z only"),
+)
+
+
+def _rotate(v, axis, degrees):
+    """Rotate vector v about a unit-ish axis (Rodrigues' formula)."""
+    k = np.asarray(axis, float)
+    k = k / np.linalg.norm(k)
+    a = np.radians(degrees)
+    return v * np.cos(a) + np.cross(k, v) * np.sin(a) + k * (k @ v) * (1 - np.cos(a))
 
 
 GRID_MODES = (  # (key, menu text)
@@ -136,6 +153,9 @@ class ModelViewport(QWidget):
         self._element_actor = None
         self._element_tags = []
         self._press_pos = None
+        self._last_pos = None
+        self._locked_drag = False
+        self.rotation_lock = None  # None (free), "turntable", "x", "y" or "z"
 
         self._node_picker = vtk.vtkPointPicker()
         self._node_picker.SetTolerance(0.012)
@@ -151,20 +171,71 @@ class ModelViewport(QWidget):
         # detected from the Qt events of the 3D widget instead.
         self.plotter.interactor.installEventFilter(self)
 
-    # ------------------------------------------------------------ picking
+    # ------------------------------------------------------------ mouse
     def eventFilter(self, obj, event):
         etype = event.type()
         if etype == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
-            self._press_pos = event.position()
-        elif (etype == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton
-              and self._press_pos is not None):
+            self._press_pos = self._last_pos = event.position()
+            # Locked rotation: we turn the camera ourselves. Shift+drag still pans.
+            self._locked_drag = (self.rotation_lock is not None
+                                 and not event.modifiers() & Qt.ShiftModifier)
+            return self._locked_drag
+        if (etype == QEvent.MouseMove and self._locked_drag
+                and event.buttons() & Qt.LeftButton):
+            pos = event.position()
+            self.rotate_locked(pos.x() - self._last_pos.x(), pos.y() - self._last_pos.y())
+            self._last_pos = pos
+            return True
+        if (etype == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton
+                and self._press_pos is not None):
             pos, start = event.position(), self._press_pos
             self._press_pos = None
+            consumed, self._locked_drag = self._locked_drag, False
             # Moving less than a few pixels is a click; more is a drag (rotate/pan).
             if abs(pos.x() - start.x()) <= CLICK_PIXELS and abs(pos.y() - start.y()) <= CLICK_PIXELS:
                 self._handle_click(pos, event.modifiers())
+            return consumed
         return False  # let VTK handle the event too (rotate, zoom, pan)
 
+    def rotate_locked(self, dx, dy):
+        """Turn the camera for a mouse drag of (dx, dy) pixels under rotation_lock.
+
+        "x", "y", "z": spin about that global axis only (through the view centre).
+        "turntable": left/right spins about Z, up/down tilts, and Z always stays up.
+        """
+        lock = self.rotation_lock
+        if lock is None or (dx == 0 and dy == 0):
+            return
+        cam = self.plotter.camera
+        focal = np.array(cam.GetFocalPoint())
+        offset = np.array(cam.GetPosition()) - focal
+        up = np.array(cam.GetViewUp())
+        z = np.array([0.0, 0.0, 1.0])
+
+        if lock == "turntable":
+            offset, up = _rotate(offset, z, -dx * DEG_PER_PIXEL), _rotate(up, z, -dx * DEG_PER_PIXEL)
+            right = np.cross(offset, z)
+            if np.linalg.norm(right) > 1e-9:
+                tilted = _rotate(offset, right, dy * DEG_PER_PIXEL)
+                angle = np.degrees(np.arccos(np.clip(
+                    tilted @ z / np.linalg.norm(tilted), -1.0, 1.0)))
+                if 1.0 < angle < 179.0:      # stop just short of straight up / down
+                    offset = tilted
+            if np.linalg.norm(np.cross(offset, z)) > 1e-6 * np.linalg.norm(offset):
+                up = z
+        else:
+            axis = np.eye(3)["xyz".index(lock)]
+            # Drag along whichever direction moved more; both spin about the same axis.
+            amount = dx if abs(dx) >= abs(dy) else dy
+            offset = _rotate(offset, axis, -amount * DEG_PER_PIXEL)
+            up = _rotate(up, axis, -amount * DEG_PER_PIXEL)
+
+        cam.SetPosition(*(focal + offset))
+        cam.SetViewUp(*up)
+        cam.OrthogonalizeViewUp()
+        self.plotter.renderer.ResetCameraClippingRange()
+        self.plotter.render()
+    # ------------------------------------------------------------ picking
     def _handle_click(self, pos, modifiers):
         widget = self.plotter.interactor
         ratio = widget.devicePixelRatioF()

@@ -21,7 +21,7 @@ from .code_panel import CodePanel
 from .dialogs import AddElementDialog, AddNodeDialog, FrameGeneratorDialog
 from .grid_dialog import GridDialog
 from .property_panel import PropertyPanel
-from .viewport import GRID_MODES, ModelViewport
+from .viewport import GRID_MODES, ROTATION_LOCKS, ModelViewport
 
 GROUPS = (("nodes", "Nodes"), ("sections", "Sections"),
           ("elements", "Elements"), ("loads", "Loads"))
@@ -194,6 +194,16 @@ class MainWindow(QMainWindow):
             btn.setToolTip(tip)
             btn.clicked.connect(lambda _=False, v=view: self.viewport.set_view(v))
             tb.addWidget(btn)
+
+        # Lock mouse rotation of the structure to one axis
+        tb.addWidget(QLabel(" Rotate: "))
+        self.rotate_combo = QComboBox()
+        self.rotate_combo.setToolTip("Lock mouse rotation to one axis. "
+                                     "Shift+drag still pans, the wheel still zooms.")
+        for key, text in ROTATION_LOCKS:
+            self.rotate_combo.addItem(text, key)
+        self.rotate_combo.currentIndexChanged.connect(self._rotation_lock_changed)
+        tb.addWidget(self.rotate_combo)
 
         # ETABS-style grid: edit it, draw nodes on it, choose the story
         tb.addSeparator()
@@ -434,6 +444,10 @@ class MainWindow(QMainWindow):
         else:
             self.viewport.draw(self.model, self.selected_items(), self.results)
 
+    def _rotation_lock_changed(self, _index):
+        self.viewport.rotation_lock = self.rotate_combo.currentData()
+        self.statusBar().showMessage(f"Mouse rotation: {self.rotate_combo.currentText()}")
+
     def _toggle_deformed(self, on):
         self.viewport.show_deformed = on
         self.viewport.draw(self.model, self.selected_items(), self.results)
@@ -603,7 +617,7 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.critical(self, "Open", f"Could not open {path}:\n{exc}")
             return
-        self.path, self.results, self.dirty = Path(path), None, False
+        self.path, self.results, self.dirty = Path(path).resolve(), None, False
         self.refresh(keep_selection=False, reset_camera=True)
         self._print(f"Opened {path}")
 
@@ -620,7 +634,7 @@ class MainWindow(QMainWindow):
         path, _ = QFileDialog.getSaveFileName(self, "Save project", "model.osg.json", FILE_FILTER)
         if not path:
             return False
-        self.path = Path(path)
+        self.path = Path(path).resolve()
         return self.save_project()
 
     def about(self):

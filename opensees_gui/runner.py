@@ -17,7 +17,9 @@ class RunResult:
 
 
 def run_script(script_path, timeout: float = 600) -> RunResult:
-    script_path = Path(script_path)
+    # Absolute, because Python runs inside the script's folder (a relative path
+    # like examples/model.py would then point to examples/examples/model.py).
+    script_path = Path(script_path).resolve()
     results_path = script_path.with_name(script_path.stem + "_results.json")
     if results_path.exists():
         results_path.unlink()

@@ -78,3 +78,14 @@ def test_frame_runs_and_reactions_balance(tmp_path):
     floor_nodes = (p.bays_x + 1) * (p.bays_y + 1) * p.stories
     assert rx == pytest.approx(-p.lateral_load_per_floor * p.stories, rel=1e-6)
     assert rz == pytest.approx(p.gravity_per_node * floor_nodes, rel=1e-6)
+
+
+def test_run_script_with_relative_path(tmp_path, monkeypatch):
+    """A project opened as examples/x.osg.json gives a relative script path."""
+    model, _ = cantilever((1, 0, 0))
+    folder = tmp_path / "examples"
+    folder.mkdir()
+    (folder / "model.py").write_text(generate_script(model), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    result = run_script("examples/model.py")
+    assert result.ok, result.stderr
