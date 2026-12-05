@@ -154,6 +154,8 @@ class ModelViewport(QWidget):
         self.show_grid = True
         self.grid_mode = "grid"  # one of GRID_MODES
         self.add_node_mode = False  # clicking a grid point adds a node there
+        self.draw_tool = None       # "beam" or "column": clicks pick grid points / nodes
+        self.draw_anchor = None     # (x, y, z) where the beam being drawn starts
         self.active_story = None    # Story to draw nodes on; None = every story
         self._grid_actor = None
         self._grid_points = []
@@ -282,7 +284,7 @@ class ModelViewport(QWidget):
     def pick(self, x, y):
         """Return (kind, tag) of what is under display position (x, y)."""
         renderer = self.plotter.renderer
-        if self.add_node_mode and self._grid_actor is not None:
+        if self.add_node_mode and not self.draw_tool and self._grid_actor is not None:
             self._grid_picker.InitializePickList()
             self._grid_picker.AddPickList(self._grid_actor)
             if self._grid_picker.Pick(x, y, 0, renderer):
@@ -296,6 +298,13 @@ class ModelViewport(QWidget):
                 pid = self._node_picker.GetPointId()
                 if 0 <= pid < len(self._node_tags):
                     return "nodes", self._node_tags[pid]
+        if self.draw_tool and self._grid_actor is not None:   # drawing: any grid point
+            self._grid_picker.InitializePickList()
+            self._grid_picker.AddPickList(self._grid_actor)
+            if self._grid_picker.Pick(x, y, 0, renderer):
+                pid = self._grid_picker.GetPointId()
+                if 0 <= pid < len(self._grid_points):
+                    return "grid", self._grid_points[pid]
         if self._load_meshes:
             self._element_picker.InitializePickList()
             for actor, _ in self._load_meshes:
@@ -342,8 +351,11 @@ class ModelViewport(QWidget):
             mode = self.grid_mode
             self._draw_grid(model, _PLANE_NORMAL.values() if mode == "box"
                             else [_PLANE_NORMAL[mode]])
-        if self.add_node_mode and has_grid:
+        if (self.add_node_mode or self.draw_tool) and has_grid:
             self._draw_grid_points(model, size)
+        if self.draw_anchor is not None and self.in_view(self.draw_anchor, plane):
+            p.add_mesh(pv.PolyData(np.array([self.draw_anchor], float)), color=SELECTED_COLOR,
+                       point_size=20, render_points_as_spheres=True, pickable=False)
 
         tags = [t for t in sorted(model.nodes) if self.in_view(model.nodes[t].coords, plane)]
         if not tags:
@@ -589,9 +601,18 @@ class ModelViewport(QWidget):
                            always_visible=True, pickable=False)
 
     def _draw_grid_points(self, model, size):
-        """Clickable grid intersections for "Draw nodes" mode."""
+        """Clickable grid intersections: free ones for "Draw nodes", all of them
+        (small targets) while drawing beams and columns."""
         plane = self.plane(model)
         pts = model.grid.intersections(self._story_levels(model))
+        if self.draw_tool:
+            targets = [pt for pt in pts if self.in_view(pt, plane)]
+            if targets:
+                self._grid_points = targets
+                self._grid_actor = self.plotter.add_mesh(
+                    pv.PolyData(np.array(targets, float)), color=GRID_POINT_COLOR,
+                    point_size=8, render_points_as_spheres=True, opacity=0.4, pickable=True)
+            return
         free = [pt for pt in pts if model.find_node(*pt) is None and self.in_view(pt, plane)]
         if not free:
             where = f"on {self.active_story} " if self.active_story else ""
@@ -668,7 +689,8 @@ class ModelViewport(QWidget):
 
 
 SHARED_SETTINGS = ("show_labels", "show_deformed", "show_grid", "grid_mode",
-                   "add_node_mode", "active_story", "rotation_lock")
+                   "add_node_mode", "active_story", "rotation_lock",
+                   "draw_tool", "draw_anchor")
 
 
 class ViewArea(QWidget):

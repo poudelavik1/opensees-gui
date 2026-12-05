@@ -4,7 +4,7 @@ import tempfile
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox,
                                QComboBox,
                                QDockWidget, QFileDialog, QInputDialog, QLabel,
@@ -18,6 +18,7 @@ from ..core import build_frame, load_model, save_model
 from ..core.io import FILE_FILTER
 from ..core.e2k_import import build_model, parse_e2k
 from ..core.opensees_import import import_opensees_script
+from ..core.drawing import beam_between, column_below
 from ..core.history import UndoHistory
 from ..core.model import Model
 from ..runner import run_script
@@ -127,9 +128,21 @@ class MainWindow(QMainWindow):
                            tip="Create a regular building frame")
         self.act_grid_data = a("&Grid data...", self.edit_grid, "Ctrl+G",
                                "Grid lines and stories")
-        self.act_draw_nodes = a("&Draw nodes on grid", self._toggle_draw_nodes, "D",
+        self.act_draw_nodes = a("&Draw nodes on grid", lambda: None, "D",
                                 "Click grid intersections to add nodes")
-        self.act_draw_nodes.setCheckable(True)
+        self.act_draw_beam = a("Draw &beams", lambda: None, "B",
+                               "Click a start point, then each next point; Esc to finish")
+        self.act_draw_column = a("Draw c&olumns", lambda: None, "C",
+                                 "Click a point on a story: column down to the story below")
+        self.draw_group = QActionGroup(self)
+        self.draw_group.setExclusionPolicy(QActionGroup.ExclusionPolicy.ExclusiveOptional)
+        for act in (self.act_draw_nodes, self.act_draw_beam, self.act_draw_column):
+            act.setCheckable(True)
+            self.draw_group.addAction(act)
+        # toggled (not triggered): switching one tool on switches the others off
+        self.act_draw_nodes.toggled.connect(self._toggle_draw_nodes)
+        self.act_draw_beam.toggled.connect(lambda on: self._toggle_draw_tool("beam", on))
+        self.act_draw_column.toggled.connect(lambda on: self._toggle_draw_tool("column", on))
         self.act_fill_grid = a("Nodes at all grid &points", self.fill_grid_nodes,
                                tip="Add a node at every empty grid intersection")
         self.act_node = a("Add &node...", self.add_node, "N")
@@ -139,7 +152,7 @@ class MainWindow(QMainWindow):
         self.act_delete = a("&Delete selected", self.delete_selected, QKeySequence.Delete)
         self.act_check = a("&Check model", self.check_model)
         for act in (self.act_frame, None, self.act_grid_data, self.act_draw_nodes,
-                    self.act_fill_grid, None, self.act_node, self.act_section, self.act_element,
+                    self.act_draw_beam, self.act_draw_column, self.act_fill_grid, None, self.act_node, self.act_section, self.act_element,
                     self.act_load, None, self.act_delete, self.act_check):
             model_menu.addSeparator() if act is None else model_menu.addAction(act)
 
@@ -152,7 +165,7 @@ class MainWindow(QMainWindow):
         select_menu.addAction(a("Loads on selected &node(s)", self.select_loads_of_nodes,
                                 "Ctrl+L", "Select only the loads acting on the selected nodes"))
         select_menu.addSeparator()
-        select_menu.addAction(a("&Clear selection", lambda: self.set_selection([]), "Esc"))
+        select_menu.addAction(a("&Clear selection", self._escape, "Esc"))
 
         analysis_menu = self.menuBar().addMenu("&Analysis")
         self.act_run = a("&Run static analysis", self.run_analysis, "F5")
@@ -299,8 +312,22 @@ class MainWindow(QMainWindow):
         self.act_grid_data.setIcon(icon("tool:grid_data"))
         self.act_draw_nodes.setIcon(icon("tool:draw_nodes"))
         self.act_fill_grid.setIcon(icon("tool:fill_grid"))
+        self.act_draw_beam.setIcon(icon("tool:draw_beam"))
+        self.act_draw_column.setIcon(icon("tool:draw_column"))
         tb.addAction(self.act_grid_data)
+        tb.addSeparator()
         tb.addAction(self.act_draw_nodes)
+        tb.addAction(self.act_draw_beam)
+        tb.addAction(self.act_draw_column)
+        self.draw_section_combo = QComboBox()
+        self.draw_section_combo.setToolTip("Section for the beams / columns you draw. "
+                                           "Auto: a section named like Beam / Column "
+                                           "(made if missing).")
+        self.draw_section_combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        self.draw_section_combo.currentIndexChanged.connect(self._draw_section_changed)
+        tb.addWidget(self.draw_section_combo)
+        self._draw_sections = {"beam": None, "column": None}   # None = Auto
+        tb.addSeparator()
         self.story_combo = QComboBox()
         self.story_combo.setToolTip("Story to draw nodes on (and to highlight in the grid)")
         self.story_combo.currentIndexChanged.connect(self._story_changed)
@@ -385,6 +412,7 @@ class MainWindow(QMainWindow):
         selection = self.selected_items() if keep_selection else []
         self._refresh_story_combo()
         self._refresh_plane_combo()
+        self._refresh_draw_sections()
         self._rebuild_tree()
         self.set_selection(selection, redraw=False)
         self.viewport.draw(self.model, self.selected_items(), self.results, reset_camera)
@@ -527,6 +555,8 @@ class MainWindow(QMainWindow):
         self._selection_changed()
 
     def _on_viewport_pick(self, kind, tag, additive):
+        if self.viewport.draw_tool:
+            return self._draw_click(kind, tag)
         if kind == "grid":
             self.add_node_at_grid(*tag)
             return
@@ -535,6 +565,87 @@ class MainWindow(QMainWindow):
                 self.set_selection([])
             return
         self.select(kind, tag, add=additive)
+
+    # ------------------------------------------------------- draw members
+    def _toggle_draw_tool(self, tool, on):
+        if on:
+            self.viewport.draw_tool = tool
+        elif self.viewport.draw_tool == tool:
+            self.viewport.draw_tool = None
+        self.viewport.draw_anchor = None
+        self._refresh_draw_sections()
+        self.viewport.draw(self.model, self.selected_items(), self.results)
+        if on:
+            self._print("Draw beams: click the start point, then each next point (grid point "
+                        "or node). Esc or a click on empty space finishes the beam line."
+                        if tool == "beam" else
+                        "Draw columns: click a point on a story; the column goes down to "
+                        "the story below. Use a Plan view to work one floor at a time.")
+
+    def _refresh_draw_sections(self):
+        """Fill the section picker: Auto, then every section; show the active tool's choice."""
+        combo = self.draw_section_combo
+        tool = self.viewport.draw_tool
+        role = tool or "beam"
+        chosen = self._draw_sections.get(role)
+        if chosen not in self.model.sections:
+            chosen = self._draw_sections[role] = None
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItem(f"Section: Auto ({'Column' if role == 'column' else 'Beam'})", None)
+        for tag, s in sorted(self.model.sections.items()):
+            combo.addItem(f"Section: {s.name}", tag)
+        combo.setCurrentIndex(max(combo.findData(chosen), 0))
+        combo.setEnabled(tool in ("beam", "column"))
+        combo.blockSignals(False)
+
+    def _draw_section_changed(self, _index):
+        tool = self.viewport.draw_tool
+        if tool in self._draw_sections:
+            self._draw_sections[tool] = self.draw_section_combo.currentData()
+
+    def _draw_click(self, kind, tag):
+        """A click while Draw beams / Draw columns is on."""
+        if kind == "nodes":
+            xyz = self.model.nodes[tag].coords
+        elif kind == "grid":
+            xyz = tuple(tag)
+        else:                       # empty space or a member: finish the beam line
+            if self.viewport.draw_anchor is not None:
+                self.viewport.draw_anchor = None
+                self.viewport.draw(self.model, self.selected_items(), self.results)
+                self.statusBar().showMessage("Beam line finished")
+            return
+        tool = self.viewport.draw_tool
+        section = self._draw_sections.get(tool)
+        if tool == "column":
+            element, message = column_below(self.model, *xyz, section)
+        elif self.viewport.draw_anchor is None:
+            self.viewport.draw_anchor = xyz
+            self.viewport.draw(self.model, self.selected_items(), self.results)
+            where = self.model.grid.name_of(*xyz) or f"({xyz[0]:g}, {xyz[1]:g}, {xyz[2]:g})"
+            self.statusBar().showMessage(f"Beam from {where}: click the end point")
+            return
+        else:
+            element, message = beam_between(self.model, self.viewport.draw_anchor, xyz, section)
+            self.viewport.draw_anchor = xyz          # the next beam continues from here
+        self._print(message)
+        self.statusBar().showMessage(message)
+        if element is not None:
+            self.model_changed()
+            self.select("elements", element.tag)
+        else:
+            self.viewport.draw(self.model, self.selected_items(), self.results)
+
+    def _escape(self):
+        """Esc: finish the beam line, else leave the drawing tool, else clear the selection."""
+        if self.viewport.draw_anchor is not None:
+            self.viewport.draw_anchor = None
+            self.viewport.draw(self.model, self.selected_items(), self.results)
+        elif self.draw_group.checkedAction() is not None:
+            self.draw_group.checkedAction().setChecked(False)
+        else:
+            self.set_selection([])
 
     # ------------------------------------------------------------ grid
     def _refresh_story_combo(self):

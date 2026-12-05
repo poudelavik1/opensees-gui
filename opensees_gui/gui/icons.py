@@ -312,6 +312,57 @@ def _swap(p):
     _arrow_head(p, QPointF(8, 42), (-1, 0), BLUE, 11)
 
 
+MEMBER = QColor("#4a6fa5")
+
+
+def _pencil(p, x, y):
+    """Small orange pencil (tip at x, y): a drawing tool."""
+    p.save()
+    p.translate(x, y)
+    p.rotate(-45)
+    p.setPen(Qt.NoPen)
+    p.setBrush(ORANGE)
+    p.drawRect(QRectF(4, -3.5, 16, 7))
+    p.setBrush(QColor("#f6c89f"))
+    p.drawPolygon(QPolygonF([QPointF(0, 0), QPointF(4.5, -3.5), QPointF(4.5, 3.5)]))
+    p.setBrush(QColor("#5b6670"))
+    p.drawRect(QRectF(20, -3.5, 3, 7))
+    p.restore()
+    p.setBrush(Qt.NoBrush)
+
+
+def _draw_beam(p):
+    """A beam spanning between two column tops, being drawn."""
+    p.setPen(_pen(GREY, 1.8, dash=True))
+    for x in (10, 46):
+        p.drawLine(QPointF(x, 6), QPointF(x, 58))
+    p.setPen(_pen(QColor(74, 111, 165, 110), 4.0))
+    for x in (10, 46):
+        p.drawLine(QPointF(x, 30), QPointF(x, 58))
+    p.setPen(_pen(MEMBER, 6.5))
+    p.drawLine(QPointF(10, 30), QPointF(46, 30))
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#222222"))
+    for x in (10, 46):
+        p.drawEllipse(QPointF(x, 30), 4.5, 4.5)
+    _pencil(p, 46, 30)
+
+
+def _draw_column(p):
+    """A column standing on a support, being drawn."""
+    p.setPen(_pen(GREY, 1.8, dash=True))
+    p.drawLine(QPointF(4, 12), QPointF(60, 12))
+    p.drawLine(QPointF(4, 50), QPointF(60, 50))
+    p.setPen(_pen(MEMBER, 7.0))
+    p.drawLine(QPointF(24, 12), QPointF(24, 50))
+    p.setPen(Qt.NoPen)
+    p.setBrush(GREEN)
+    p.drawRect(QRectF(16, 50, 16, 9))
+    p.setBrush(QColor("#222222"))
+    p.drawEllipse(QPointF(24, 12), 4.5, 4.5)
+    _pencil(p, 24, 12)
+
+
 PAINTERS = {
     # grid modes
     "grid:grid": _grid_lines,
@@ -339,6 +390,8 @@ PAINTERS = {
     "tool:grid_data": _grid_data,
     "tool:draw_nodes": _draw_nodes,
     "tool:fill_grid": _fill_grid,
+    "tool:draw_beam": _draw_beam,
+    "tool:draw_column": _draw_column,
 }
 
 

@@ -21,8 +21,9 @@ nothing is hidden or locked in.
 
 **Modelling**
 - 3D viewport: rotate, pan, zoom; click members, nodes and load arrows to select them
-- Grid lines and stories, as in structural analysis software: X grid lines (A, B, C...), Y grid lines (1, 2, 3...),
-  edited in a **Grid data** table; click grid intersections to place nodes
+- Grid lines and stories, as in structural analysis software: X grid lines (A, B, C...),
+  Y grid lines (1, 2, 3...), edited in a **Grid data** table
+- **Draw beams** and **Draw columns** by clicking grid points, and **Draw nodes** on the grid
 - **Generate 3D frame** for regular multi-storey buildings in one step
 - Supports (6-DOF fixity), elastic beam-column sections, nodal forces and moments
 - Select many items at once and assign properties to all of them
@@ -75,7 +76,7 @@ python -m opensees_gui examples/three_story_frame.osg.json # open a sample proje
 **Quick start:** **Model → Generate 3D frame**, then **Analysis → Run** (F5), then
 **File → Export OpenSeesPy script** (Ctrl+E).
 
-### Drawing on a grid
+### Drawing on a grid: nodes, beams and columns
 
 - **Model → Grid data** (Ctrl+G) sets the X grid lines, Y grid lines and stories.
   Fill them with uniform spacing, then edit any cell.
@@ -83,7 +84,18 @@ python -m opensees_gui examples/three_story_frame.osg.json # open a sample proje
   to add a node there. Nodes on the Base story get fixed supports.
 - Use the **Story** box to work on one floor at a time (best in the **XY** plan view),
   or **Nodes at all grid points** to fill the chosen story (or every story) at once.
-- Then connect nodes: select two nodes and **Add element** (E).
+- **Draw columns** (C): click a point on a story and a column is drawn from there down
+  to the story below. Nodes are made as needed; a node on the Base story gets a fixed
+  support.
+- **Draw beams** (B): click the start point, then each next point; every click adds a
+  beam from the previous point, so a whole floor can be drawn in one go. The start point
+  is marked in orange. **Esc** (or a click on empty space) finishes the line; Esc again
+  leaves the tool.
+- Click grid points or existing nodes. Work in a **Plan** view to draw one floor at a
+  time, or in an **Elevation** for a frame line.
+- The **Section** box chooses the section for new members. **Auto** uses a section named
+  like *Beam* / *Column* and creates one if there is none.
+- You can also select two nodes and use **Add element** (E).
 
 ### Building a model by hand
 
@@ -179,10 +191,10 @@ Done so far:
 - [x] OpenSeesPy script import (elastic 3D and 2D frames)
 - [x] Two views, story plans and grid line elevations
 - [x] Undo / redo
+- [x] Draw beams and columns by clicking grid points
 
 Next (good places to help):
 
-- [ ] Draw beams and columns by clicking between grid points
 - [ ] Nodal masses and modal (eigen) analysis
 - [ ] Distributed (element) loads and load combinations
 - [ ] Rigid diaphragms and end releases (also for the .e2k import)
