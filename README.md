@@ -21,7 +21,7 @@ nothing is hidden or locked in.
 
 **Modelling**
 - 3D viewport: rotate, pan, zoom; click members, nodes and load arrows to select them
-- ETABS-style grid: X grid lines (A, B, C...), Y grid lines (1, 2, 3...) and stories,
+- Grid lines and stories, as in structural analysis software: X grid lines (A, B, C...), Y grid lines (1, 2, 3...),
   edited in a **Grid data** table; click grid intersections to place nodes
 - **Generate 3D frame** for regular multi-storey buildings in one step
 - Supports (6-DOF fixity), elastic beam-column sections, nodal forces and moments
@@ -29,7 +29,7 @@ nothing is hidden or locked in.
 - Model check: missing supports, zero-length or unconnected members, and more
 
 **Import**
-- **ETABS models** from the `.e2k` text export: stories, grids, materials, frame
+- **`.e2k` models** (text export of structural analysis software): stories, grids, materials, frame
   sections, beams, columns, braces, supports, loads and self-weight
 - **OpenSeesPy scripts** (`.py`): elastic 3D and 2D frame models
 
@@ -40,10 +40,10 @@ nothing is hidden or locked in.
 - Run the analysis from the app (F5) and view the deformed shape
 
 **Viewing**
-- **Two views** side by side, like ETABS: a plan view and a 3D view (Ctrl+2)
+- **Two views** side by side, as in structural analysis software: a plan view and a 3D view (Ctrl+2)
 - **Plan** views of one story and **Elevation** views of one grid line, with small
   arrows (and Page Up / Page Down) to step between stories and grid lines
-- Grid options: ETABS-style grid lines, a 3D grid box, or a single XY / YZ / ZX plane
+- Grid options: grid lines, a 3D grid box, or a single XY / YZ / ZX plane
 - Straight-on **XY, YZ, ZX** views and the **3D** view; 2D views pan instead of rotating
 - Lock mouse rotation: free, Z up (turntable), or about X, Y or Z only
 - Toolbar icons next to every dropdown, kept in sync
@@ -74,7 +74,7 @@ python -m opensees_gui examples/three_story_frame.osg.json # open a sample proje
 **Quick start:** **Model → Generate 3D frame**, then **Analysis → Run** (F5), then
 **File → Export OpenSeesPy script** (Ctrl+E).
 
-### Drawing on a grid (like ETABS)
+### Drawing on a grid
 
 - **Model → Grid data** (Ctrl+G) sets the X grid lines, Y grid lines and stories.
   Fill them with uniform spacing, then edit any cell.
@@ -100,18 +100,18 @@ Select two nodes before **Add element** to connect them; select nodes before
 - Change values in **Properties** and press **Apply**. With several items selected,
   only the fields you change are applied, to all of them.
 
-### Importing an ETABS model
+### Importing an `.e2k` model
 
-- In ETABS: **File → Export → ETABS .e2k Text File**. Here: **File → Import ETABS
-  model (.e2k)**, then tick the load patterns to include. Try it with
-  `examples/etabs_frame.e2k`.
+- Export the model from your structural analysis software as an `.e2k` text file. Here:
+  **File → Import .e2k model**, then tick the load patterns to include. Try it with
+  `examples/sample_frame.e2k`.
 - Imported: stories, grids, materials, frame sections (rectangular, circular,
   I/wide flange, box/tube, pipe, general, with A/I/J modifiers), beams, columns,
   braces, restraints, point loads, uniform and point frame loads (lumped to the
   member ends) and self-weight. Units are converted to kN and m.
 - Not imported yet, and listed in the Output panel: walls and slabs, area loads,
   rigid diaphragms, end releases, insertion points, springs, masses and load
-  combinations. **Check the imported model against ETABS before relying on it.**
+  combinations. **Check the imported model against the original before relying on it.**
 
 ### Importing an OpenSeesPy script
 
@@ -124,7 +124,7 @@ materials, masses and constraints are listed as not imported.
 
 ### Viewing
 
-- **2 views** (Ctrl+2) shows a plan view next to the 3D view, like ETABS. Click a view
+- **2 views** (Ctrl+2) shows a plan view next to the 3D view, as in structural analysis software. Click a view
   to make it active; the view buttons act on the active view.
 - **3D | Plan | Elevation** switches the active view between the whole model, one
   story, and one grid line. The dropdown next to it lists only stories in Plan mode
@@ -150,13 +150,13 @@ materials, masses and constraints are listed as not imported.
 
 ```
 opensees_gui/
-├── core/       model data, grid, JSON save/load, frame generator, ETABS and
+├── core/       model data, grid, JSON save/load, frame generator, .e2k and
 │               OpenSeesPy import (no GUI code)
 ├── codegen/    Model -> OpenSeesPy script
 ├── gui/        PySide6 windows, 3D views, property panel, code panel, dialogs, icons
 ├── runner.py   runs a generated script in a separate process
 └── dev.py      dev mode: restarts the app when you save a file
-examples/       sample projects and a sample ETABS .e2k file
+examples/       sample projects and a sample .e2k file
 tests/          pytest suite; checks generated scripts against hand calculations
 ```
 
@@ -166,8 +166,8 @@ Done so far:
 
 - [x] 3D modelling, selection and multi-assign
 - [x] Live OpenSeesPy code panel, export and run
-- [x] ETABS-style grid and stories; click grid points to add nodes
-- [x] ETABS `.e2k` import (frames)
+- [x] Grid lines and stories; click grid points to add nodes
+- [x] `.e2k` import (frames)
 - [x] OpenSeesPy script import (elastic 3D and 2D frames)
 - [x] Two views, story plans and grid line elevations
 
@@ -177,7 +177,7 @@ Next (good places to help):
 - [ ] Undo / redo
 - [ ] Nodal masses and modal (eigen) analysis
 - [ ] Distributed (element) loads and load combinations
-- [ ] Rigid diaphragms and end releases (also for the ETABS import)
+- [ ] Rigid diaphragms and end releases (also for the .e2k import)
 - [ ] Nonlinear materials (Steel01/02, Concrete01/02) and fiber sections
 - [ ] Pushover and time-history analysis
 - [ ] Results: force diagrams, reactions table, mode shapes
@@ -193,10 +193,10 @@ an expert in both engineering and programming. Ways to help:
 - **Try it and report what breaks**: open an
   [issue](https://github.com/poudelavik1/opensees-gui/issues) with the steps and, if
   you can, the project file.
-- **Share test models**: ETABS `.e2k` files that don't import correctly are
+- **Share test models**: `.e2k` files that don't import correctly are
   especially useful (remove anything confidential first).
-- **Check the engineering**: compare results with hand calculations, ETABS, SAP2000
-  or plain OpenSees, and tell us where they differ.
+- **Check the engineering**: compare results with hand calculations, other
+  structural analysis software or plain OpenSees, and tell us where they differ.
 - **Write code**: pick an item from the roadmap or an open issue.
 - **Improve the docs**: tutorials, screenshots, translations, or fixing anything
   unclear in this README.

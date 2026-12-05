@@ -1,8 +1,5 @@
-$ Sample ETABS text export for trying File > Import ETABS model.
+$ Sample .e2k text model for trying File > Import .e2k model.
 $ A 2 x 2 bay, 3-storey concrete frame. Units: kN, m.
-
-$ PROGRAM INFORMATION
-  PROGRAM  "ETABS"  VERSION "21.0.0"
 
 $ CONTROLS
   UNITS  "KN"  "M"  "C"

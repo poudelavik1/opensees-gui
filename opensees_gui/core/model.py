@@ -109,7 +109,7 @@ class Model:
         self.elements: Dict[int, Element] = {}
         self.loads: Dict[int, NodalLoad] = {}
         self.analysis = AnalysisSettings()
-        self.grid = GridSystem.uniform()  # ETABS-style drawing grid
+        self.grid = GridSystem.uniform()  # drawing grid
 
     # ------------------------------------------------------------------ add
     @staticmethod

@@ -64,7 +64,7 @@ def _arrow_head(p, tip, direction, color, size=8.0):
 
 # ------------------------------------------------------------- painters
 def _grid_lines(p):
-    """Plan grid with A / 1 bubbles: the ETABS-style grid."""
+    """Plan grid with A / 1 bubbles: the grid lines mode."""
     p.setPen(_pen(GREY, 2.2, dash=True))
     for v in (22, 36, 50):
         p.drawLine(QPointF(v, 14), QPointF(v, 58))

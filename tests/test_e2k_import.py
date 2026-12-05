@@ -1,17 +1,14 @@
-"""ETABS .e2k import: parsing, unit conversion, and member orientation checked
+""".e2k import: parsing, unit conversion, and member orientation checked
 by solving cantilevers in OpenSeesPy against PL^3/3EI."""
 
 import pytest
 
 from opensees_gui.codegen import generate_script
-from opensees_gui.core.etabs_import import build_model, parse_e2k, section_properties
+from opensees_gui.core.e2k_import import build_model, parse_e2k, section_properties
 from opensees_gui.runner import run_script
 
 FRAME = """
-$ File exported from ETABS
-$ PROGRAM INFORMATION
-  PROGRAM  "ETABS"  VERSION "21.0.0"
-
+$ Sample .e2k text model
 $ CONTROLS
   UNITS  "KN"  "M"  "C"
 
@@ -170,7 +167,7 @@ def solve(m, tmp_path):
 
 @pytest.mark.parametrize("angle, inertia", [("", 0.2 * 0.4 ** 3 / 12),      # D along X
                                             ("ANG 90", 0.4 * 0.2 ** 3 / 12)])
-def test_column_sway_uses_etabs_axes(tmp_path, angle, inertia):
+def test_column_sway_uses_e2k_axes(tmp_path, angle, inertia):
     """Column with D along global X: sway in X bends about local 3 (I33 = B D^3/12)."""
     m, _ = build_model(parse_e2k(CANTILEVER.format(col=angle)), ["L"])
     top = next(n.tag for n in m.nodes.values() if n.z == 4)

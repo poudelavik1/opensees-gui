@@ -46,7 +46,7 @@ def _rotate(v, axis, degrees):
 
 
 GRID_MODES = (  # (key, menu text)
-    ("grid", "ETABS grid lines"),
+    ("grid", "Grid lines"),
     ("box", "3D grid box"),
     ("xy", "XY plane"),
     ("yz", "YZ plane"),
@@ -135,7 +135,7 @@ class ModelViewport(QWidget):
     def __init__(self, parent=None, home_view="3d"):
         super().__init__(parent)
         self.home_view = home_view  # view that Reset camera (R) returns to
-        # 2D view, like ETABS: None (everything, 3D), ("story", name) for one floor
+        # 2D view: None (everything, 3D), ("story", name) for one floor
         # plan, or ("x", label) / ("y", label) for an elevation along one grid line.
         self.view_filter = None
         self._pending_camera = None
@@ -198,7 +198,7 @@ class ModelViewport(QWidget):
             pos = event.position()
             dx, dy = pos.x() - self._last_pos.x(), pos.y() - self._last_pos.y()
             if self.is_2d:
-                self.pan(dx, dy)          # 2D views never rotate, like ETABS
+                self.pan(dx, dy)          # 2D views never rotate
             else:
                 self.rotate_locked(dx, dy)
             self._last_pos = pos
@@ -514,7 +514,7 @@ class ModelViewport(QWidget):
         return stories
 
     def _draw_story_grid(self, model, size):
-        """ETABS-style grid: dashed X and Y grid lines on each story, vertical lines
+        """Grid lines: dashed X and Y grid lines on each story, vertical lines
         at the intersections, grid bubbles (A, B... / 1, 2...) and story names."""
         p, g = self.plotter, model.grid
         xs = [l.ordinate for l in g.x]
@@ -672,7 +672,7 @@ SHARED_SETTINGS = ("show_labels", "show_deformed", "show_grid", "grid_mode",
 
 
 class ViewArea(QWidget):
-    """One 3D view, or two side by side like ETABS: a plan (XY) view and a 3D view.
+    """One 3D view, or two side by side: a plan (XY) view and a 3D view.
 
     Display settings apply to every view. The view clicked last is the active
     one (outlined in blue); the view buttons and Reset camera act on it.
@@ -713,7 +713,7 @@ class ViewArea(QWidget):
         view.activated.connect(self.set_active)
         self.views.append(view)
         self._frames.append(frame)
-        # the plan view goes on the left, as in ETABS
+        # the plan view goes on the left
         self._splitter.insertWidget(0 if home_view == "xy" else self._splitter.count(), frame)
         return view
 

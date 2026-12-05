@@ -1,4 +1,4 @@
-"""ETABS-style grid system: named grid lines in X and Y, and story levels.
+"""Grid system: named grid lines in X and Y, and story levels.
 
 The grid is a drawing aid. Nodes are placed at grid intersections on a story
 level; the grid itself never reaches the OpenSeesPy script.
@@ -42,7 +42,7 @@ class GridSystem:
     @classmethod
     def uniform(cls, nx=4, dx=6.0, ny=4, dy=6.0, n_stories=3, height=3.5,
                 base=0.0) -> "GridSystem":
-        """Evenly spaced grid, like the ETABS "Uniform grid spacing" quick start."""
+        """Evenly spaced grid, like a "uniform grid spacing" quick start."""
         return cls(
             x=[GridLine(letter_label(i), i * dx) for i in range(nx)],
             y=[GridLine(str(j + 1), j * dy) for j in range(ny)],

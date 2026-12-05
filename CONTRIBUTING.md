@@ -10,9 +10,9 @@ Every contribution helps, big or small.
   saying what you did, what you expected and what happened. Attach the project file
   (`*.osg.json`) or the `.e2k` file if you can.
 - **Suggest features**: tell us what would make the tool useful for your work.
-- **Check results**: compare the app's results with hand calculations, ETABS,
-  SAP2000 or plain OpenSees, and report any difference.
-- **Share test models**, especially ETABS `.e2k` exports that don't import correctly.
+- **Check results**: compare the app's results with hand calculations, other
+  structural analysis software or plain OpenSees, and report any difference.
+- **Share test models**, especially `.e2k` files that don't import correctly.
   Remove anything confidential first.
 - **Improve documentation**: tutorials, screenshots, examples, translations.
 

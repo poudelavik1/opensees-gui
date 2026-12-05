@@ -1,4 +1,4 @@
-"""ETABS-style "Grid data" dialog: X grid, Y grid and story tables."""
+"""The "Grid data" dialog: X grid, Y grid and story tables."""
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QGridLayout, QGroupBox,
@@ -117,7 +117,7 @@ class GridDialog(QDialog):
         self._updating = True
         self.s_table.setRowCount(0)
         stories = sorted(grid.stories, key=lambda s: s.elevation)
-        for k, s in enumerate(reversed(stories)):   # top first, like ETABS
+        for k, s in enumerate(reversed(stories)):   # top first
             below = stories[len(stories) - 2 - k] if k < len(stories) - 1 else None
             self._insert_story_row(self.s_table.rowCount(), s.name,
                                    None if below is None else s.elevation - below.elevation,

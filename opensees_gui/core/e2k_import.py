@@ -1,4 +1,4 @@
-"""Import ETABS models from the .e2k text file (File > Export > ETABS .e2k).
+"""Import models from .e2k text files exported by structural analysis software.
 
 Supported: stories, grids, materials (E, Poisson, unit weight), frame sections
 (rectangular, circular, I / wide flange, box / tube, pipe, general), beams,
@@ -9,7 +9,7 @@ Not imported (listed in the report): walls, slabs and other area objects,
 area loads, rigid diaphragms, end releases, insertion points, property
 modifiers other than A/I/J, masses and load combinations.
 
-ETABS local axes: for beams and braces local 2 is vertical, so I33 resists
+.e2k local axes: for beams and braces local 2 is vertical, so I33 resists
 gravity bending (this app's Iz). Columns have local 2 along global X, so I33
 resists sway in X, which is this app's Iy: their I values are swapped.
 """
@@ -184,7 +184,7 @@ def parse_e2k(text: str) -> E2kFile:
 
 # ------------------------------------------------------------- sections
 def section_properties(sec: dict, length: float) -> Optional[dict]:
-    """A, I33, I22, J (in m) from an ETABS frame section, or None if the shape is unknown."""
+    """A, I33, I22, J (in m) from an .e2k frame section, or None if the shape is unknown."""
     def d(key):
         v = _num(sec.get(key))
         return None if v is None else v * length
@@ -245,7 +245,7 @@ def build_model(f: E2kFile, patterns: Optional[List[str]] = None) -> Tuple[Model
 
     # Grid and stories
     if not f.stories:
-        raise ValueError("No stories found. Is this an ETABS .e2k file?")
+        raise ValueError("No stories found. Is this an .e2k file?")
     story_index = {name: k for k, (name, _) in enumerate(f.stories)}
     elevation = dict(f.stories)
     grid = GridSystem(
@@ -271,7 +271,7 @@ def build_model(f: E2kFile, patterns: Optional[List[str]] = None) -> Tuple[Model
                            "G": G * F / L ** 2 if G else E * F / L ** 2 / (2 * (1 + nu)),
                            "w": weight * F / L ** 3}
 
-    # Sections are made on demand: one per (ETABS section, swapped?) pair
+    # Sections are made on demand: one per (.e2k section, swapped?) pair
     section_tags: Dict[Tuple[str, bool], int] = {}
     section_weight: Dict[int, float] = {}  # kN/m of each section, for self-weight
     unknown_sections = set()

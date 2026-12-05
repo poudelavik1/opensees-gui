@@ -107,11 +107,11 @@ class AddElementDialog(QDialog):
 
 
 class ImportPatternsDialog(QDialog):
-    """Choose which ETABS load patterns to add up (factor 1) into the nodal loads."""
+    """Choose which .e2k load patterns to add up (factor 1) into the nodal loads."""
 
     def __init__(self, patterns: dict, checked, summary: str, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Import ETABS model")
+        self.setWindowTitle("Import .e2k model")
         self.list = QListWidget()
         for name, info in patterns.items():
             sw = info.get("selfweight") or 0

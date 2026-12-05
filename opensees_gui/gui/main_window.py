@@ -16,7 +16,7 @@ from .. import __version__
 from ..codegen import generate_script
 from ..core import build_frame, load_model, save_model
 from ..core.io import FILE_FILTER
-from ..core.etabs_import import build_model, parse_e2k
+from ..core.e2k_import import build_model, parse_e2k
 from ..core.opensees_import import import_opensees_script
 from ..core.model import Model
 from ..runner import run_script
@@ -41,7 +41,7 @@ class MainWindow(QMainWindow):
         self.results = None
         self._temp_dir = None
 
-        self.viewport = ViewArea(self)  # one 3D view, or plan + 3D like ETABS
+        self.viewport = ViewArea(self)  # one 3D view, or plan + 3D
         self.setCentralWidget(self.viewport)
         self.viewport.picked.connect(self._on_viewport_pick)
         self.viewport.active_changed.connect(lambda _v: self._sync_plane_combo())
@@ -97,8 +97,8 @@ class MainWindow(QMainWindow):
         self.act_open = a("&Open...", self.open_project, QKeySequence.Open)
         self.act_save = a("&Save", self.save_project, QKeySequence.Save)
         self.act_save_as = a("Save &As...", self.save_project_as, QKeySequence.SaveAs)
-        self.act_import_etabs = a("&Import ETABS model (.e2k)...", self.import_etabs,
-                                  tip="Read an ETABS .e2k text export")
+        self.act_import_e2k = a("&Import .e2k model...", self.import_e2k,
+                                  tip="Read an .e2k text model exported from structural analysis software")
         self.act_import_ops = a("Import &OpenSeesPy script (.py)...", self.import_opensees,
                                 tip="Read the model from an existing OpenSeesPy script")
         self.act_export = a("&Export OpenSeesPy script...", self.export_script, "Ctrl+E",
@@ -106,7 +106,7 @@ class MainWindow(QMainWindow):
         for act in (self.act_new, self.act_open, self.act_save, self.act_save_as):
             file_menu.addAction(act)
         file_menu.addSeparator()
-        file_menu.addAction(self.act_import_etabs)
+        file_menu.addAction(self.act_import_e2k)
         file_menu.addAction(self.act_import_ops)
         file_menu.addAction(self.act_export)
         file_menu.addSeparator()
@@ -116,7 +116,7 @@ class MainWindow(QMainWindow):
         self.act_frame = a("Generate 3D &frame...", self.generate_frame,
                            tip="Create a regular building frame")
         self.act_grid_data = a("&Grid data...", self.edit_grid, "Ctrl+G",
-                               "Grid lines and stories, like ETABS")
+                               "Grid lines and stories")
         self.act_draw_nodes = a("&Draw nodes on grid", self._toggle_draw_nodes, "D",
                                 "Click grid intersections to add nodes")
         self.act_draw_nodes.setCheckable(True)
@@ -164,7 +164,7 @@ class MainWindow(QMainWindow):
         self.act_two_views = QAction("&Two views (plan + 3D)", self)
         self.act_two_views.setShortcut(QKeySequence("Ctrl+2"))
         self.act_two_views.setCheckable(True)
-        self.act_two_views.setStatusTip("Show a plan view next to the 3D view, like ETABS")
+        self.act_two_views.setStatusTip("Show a plan view next to the 3D view")
         self.act_two_views.toggled.connect(self._toggle_two_views)
         view_menu.addAction(self.act_two_views)
         view_menu.addSeparator()
@@ -220,13 +220,13 @@ class MainWindow(QMainWindow):
         two.setDefaultAction(self.act_two_views)
         self.act_two_views.setIcon(icon("view:two"))
         self.act_two_views.setText("2 views")
-        self.act_two_views.setToolTip("Two views: plan and 3D side by side, like ETABS (Ctrl+2)")
+        self.act_two_views.setToolTip("Two views: plan and 3D side by side (Ctrl+2)")
         two.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         two.setIconSize(QSize(24, 24))
         two.setAutoRaise(True)
         tb.addWidget(two)
 
-        # 3D / Plan / Elevation switch for the active view, like ETABS
+        # 3D / Plan / Elevation switch for the active view
         tb.addSeparator()
         self.mode_group = QButtonGroup(self)
         self.mode_group.setExclusive(True)
@@ -251,7 +251,7 @@ class MainWindow(QMainWindow):
         # 2D view of the active view: one story plan or one grid line elevation
         self.plane_combo = QComboBox()
         self.plane_combo.setToolTip("2D view: show one story (plan) or one grid line "
-                                    "(elevation) in the active view, like ETABS")
+                                    "(elevation) in the active view")
         self.plane_combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
         self.plane_combo.currentIndexChanged.connect(self._plane_changed)
         tb.addWidget(self.plane_combo)
@@ -277,7 +277,7 @@ class MainWindow(QMainWindow):
             tb, self.rotate_combo, "rotate", ROTATION_LOCKS, self._rotation_lock_changed,
             tip_prefix="Rotate: ")
 
-        # Third row: ETABS-style grid tools (edit it, draw nodes on it, choose the story)
+        # Third row: grid tools (edit it, draw nodes on it, choose the story)
         self.addToolBarBreak()
         tb = self.addToolBar("Grid tools")
         tb.setObjectName("GridToolsToolbar")
@@ -496,7 +496,7 @@ class MainWindow(QMainWindow):
         self.story_combo.blockSignals(True)
         self.story_combo.clear()
         self.story_combo.addItem("All stories", None)
-        for s in reversed(self.model.grid.stories):  # top first, like ETABS
+        for s in reversed(self.model.grid.stories):  # top first
             self.story_combo.addItem(f"{s.name}  ({s.elevation:g})", s.name)
         index = self.story_combo.findData(current)
         self.story_combo.setCurrentIndex(max(index, 0))
@@ -629,7 +629,7 @@ class MainWindow(QMainWindow):
     def _toggle_two_views(self, on):
         self.viewport.set_two_views(on)
         if on and self.viewport.active.view_filter is None:
-            self.set_view_mode("plan")  # the left view opens as a story plan, like ETABS
+            self.set_view_mode("plan")  # the left view opens as a story plan
         self._sync_plane_combo()
         self.statusBar().showMessage("Two views: click a view to make it active; "
                                      "the view buttons act on the active view." if on else "One view")
@@ -794,13 +794,13 @@ class MainWindow(QMainWindow):
         return not problems
 
     # ------------------------------------------------------- code + solve
-    def import_etabs(self, path=None, patterns=None):
-        """File > Import ETABS model: read an .e2k export into a new model."""
+    def import_e2k(self, path=None, patterns=None):
+        """File > Import .e2k model: read an .e2k file into a new model."""
         if not self._confirm_discard():
             return
         if not path:
-            path, _ = QFileDialog.getOpenFileName(self, "Import ETABS model", "",
-                                                  "ETABS text file (*.e2k *.$et);;All files (*)")
+            path, _ = QFileDialog.getOpenFileName(self, "Import .e2k model", "",
+                                                  ".e2k text model (*.e2k *.$et);;All files (*)")
         if not path:
             return
         try:
@@ -814,16 +814,16 @@ class MainWindow(QMainWindow):
                 patterns = dlg.patterns()
             model, report = build_model(data, patterns)
         except Exception as exc:
-            QMessageBox.critical(self, "Import ETABS model", f"Could not import {path}:\n{exc}")
+            QMessageBox.critical(self, "Import .e2k model", f"Could not import {path}:\n{exc}")
             return
         self.model, self.path, self.results, self.dirty = model, None, None, True
         self.refresh(keep_selection=False, reset_camera=True)
-        self._print(f"Imported ETABS model {path}\n  - " + "\n  - ".join(report))
+        self._print(f"Imported .e2k model {path}\n  - " + "\n  - ".join(report))
         problems = self.model.validate()
         self._print("Model check: " + ("passed." if not problems else
                                        f"{len(problems)} problem(s), see Model > Check model."))
         QMessageBox.information(
-            self, "Import ETABS model",
+            self, "Import .e2k model",
             f"Imported {len(model.nodes)} nodes, {len(model.elements)} members, "
             f"{len(model.sections)} sections and {len(model.loads)} nodal loads.\n\n"
             "Details, including anything not imported, are in the Output panel. "
