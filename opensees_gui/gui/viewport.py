@@ -9,9 +9,11 @@ import pyvista as pv
 import vtk
 from pyvistaqt import QtInteractor
 from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtWidgets import QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QSplitter, QToolButton,
+                               QVBoxLayout, QWidget)
 
 from ..core.model import Model
+from .icons import icon
 
 ELEMENT_COLOR = "#4a6fa5"
 SELECTED_COLOR = "#e4572e"
@@ -44,7 +46,7 @@ def _rotate(v, axis, degrees):
 
 
 GRID_MODES = (  # (key, menu text)
-    ("grid", "Grid lines (A, B... / 1, 2... / stories)"),
+    ("grid", "ETABS grid lines"),
     ("box", "3D grid box"),
     ("xy", "XY plane"),
     ("yz", "YZ plane"),
@@ -128,9 +130,18 @@ class ModelViewport(QWidget):
     # kind ("nodes" / "elements" / "grid", or None for empty space), tag, additive.
     # For "grid" the tag is the (x, y, z) of the clicked grid intersection.
     picked = Signal(object, object, bool)
+    activated = Signal(object)  # any mouse press: this view becomes the active one
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, home_view="3d"):
         super().__init__(parent)
+        self.home_view = home_view  # view that Reset camera (R) returns to
+        # 2D view, like ETABS: None (everything, 3D), ("story", name) for one floor
+        # plan, or ("x", label) / ("y", label) for an elevation along one grid line.
+        self.view_filter = None
+        self._pending_camera = None
+        self.last_plan = None       # last story plan and grid elevation shown in this view
+        self.last_elevation = None
+        self.is_2d = False  # straight-on XY / YZ / ZX view: left-drag pans, no rotation
         self.plotter = QtInteractor(self)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -174,16 +185,22 @@ class ModelViewport(QWidget):
     # ------------------------------------------------------------ mouse
     def eventFilter(self, obj, event):
         etype = event.type()
+        if etype == QEvent.MouseButtonPress:
+            self.activated.emit(self)
         if etype == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
             self._press_pos = self._last_pos = event.position()
             # Locked rotation: we turn the camera ourselves. Shift+drag still pans.
-            self._locked_drag = (self.rotation_lock is not None
+            self._locked_drag = ((self.rotation_lock is not None or self.is_2d)
                                  and not event.modifiers() & Qt.ShiftModifier)
             return self._locked_drag
         if (etype == QEvent.MouseMove and self._locked_drag
                 and event.buttons() & Qt.LeftButton):
             pos = event.position()
-            self.rotate_locked(pos.x() - self._last_pos.x(), pos.y() - self._last_pos.y())
+            dx, dy = pos.x() - self._last_pos.x(), pos.y() - self._last_pos.y()
+            if self.is_2d:
+                self.pan(dx, dy)          # 2D views never rotate, like ETABS
+            else:
+                self.rotate_locked(dx, dy)
             self._last_pos = pos
             return True
         if (etype == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton
@@ -196,6 +213,23 @@ class ModelViewport(QWidget):
                 self._handle_click(pos, event.modifiers())
             return consumed
         return False  # let VTK handle the event too (rotate, zoom, pan)
+
+    def pan(self, dx, dy):
+        """Move the view with the mouse by (dx, dy) pixels (parallel projection)."""
+        cam = self.plotter.camera
+        height = max(self.plotter.interactor.height(), 1)
+        per_pixel = 2 * cam.GetParallelScale() / height
+        focal, pos = np.array(cam.GetFocalPoint()), np.array(cam.GetPosition())
+        up = np.array(cam.GetViewUp())
+        forward = focal - pos
+        forward /= np.linalg.norm(forward)
+        up /= np.linalg.norm(up)
+        right = np.cross(forward, up)
+        shift = (-dx * right + dy * up) * per_pixel
+        cam.SetFocalPoint(*(focal + shift))
+        cam.SetPosition(*(pos + shift))
+        self.plotter.renderer.ResetCameraClippingRange()
+        self.plotter.render()
 
     def rotate_locked(self, dx, dy):
         """Turn the camera for a mouse drag of (dx, dy) pixels under rotation_lock.
@@ -299,6 +333,7 @@ class ModelViewport(QWidget):
         self._load_meshes = []
         size = scene_size(model)
         selection = normalize_selection(selection)
+        plane = self.plane(model)
 
         has_grid = model.grid is not None and model.grid.x and model.grid.y
         if self.show_grid and has_grid and self.grid_mode == "grid":
@@ -310,13 +345,16 @@ class ModelViewport(QWidget):
         if self.add_node_mode and has_grid:
             self._draw_grid_points(model, size)
 
-        if not model.nodes:
-            if reset_camera:
-                self.set_view("3d")
+        tags = [t for t in sorted(model.nodes) if self.in_view(model.nodes[t].coords, plane)]
+        if not tags:
+            if self._pending_camera:
+                view, self._pending_camera = self._pending_camera, None
+                self.set_view(view)
+            elif reset_camera:
+                self.set_view(self.home_view)
             p.render()
             return
 
-        tags = sorted(model.nodes)
         index = {t: i for i, t in enumerate(tags)}
         points = np.array([model.nodes[t].coords for t in tags], dtype=float)
 
@@ -370,7 +408,7 @@ class ModelViewport(QWidget):
         sel_loads = {tag for kind, tag in selection if kind == "loads"}
         arrows = {False: [], True: []}  # selected? -> arrow meshes
         for load in sorted(model.loads.values(), key=lambda l: l.tag):
-            if load.node not in model.nodes:
+            if load.node not in index:
                 continue
             f = np.array([load.Fx, load.Fy, load.Fz])
             norm = np.linalg.norm(f)
@@ -402,8 +440,11 @@ class ModelViewport(QWidget):
                 p.add_text(f"Deformed shape x{scale:.3g}", position="lower_left",
                            font_size=9, color=DEFORMED_COLOR)
 
-        if reset_camera:
-            self.set_view("3d")
+        if self._pending_camera:
+            view, self._pending_camera = self._pending_camera, None
+            self.set_view(view)
+        elif reset_camera:
+            self.set_view(self.home_view)
         p.render()
 
     def _draw_grid(self, model, planes=(0, 1, 2)):
@@ -465,6 +506,9 @@ class ModelViewport(QWidget):
     def _story_levels(self, model):
         """Stories to draw on: the active one, or all of them."""
         stories = model.grid.stories
+        f = self.view_filter
+        if f and f[0] == "story":
+            return [s for s in stories if s.name == f[1]] or stories
         if self.active_story is not None:
             stories = [s for s in stories if s.name == self.active_story] or stories
         return stories
@@ -481,13 +525,15 @@ class ModelViewport(QWidget):
         dash = size / 90
         base = g.base_elevation
         levels = self._story_levels(model)
-        strong = {s.elevation for s in levels} if self.active_story else {base}
+        plan_only = bool(self.view_filter and self.view_filter[0] == "story")
+        strong = {s.elevation for s in levels} if (self.active_story or plan_only) else {base}
 
         def plan_lines(z):
             return ([(x, y0, z) for x in xs] + [(x0, y, z) for y in ys],
                     [(x, y1, z) for x in xs] + [(x1, y, z) for y in ys])
 
         for color, width, zs in ((STORY_GRID_COLOR, 1.0,
+                                  [] if plan_only else
                                   [s.elevation for s in g.stories if s.elevation not in strong]),
                                  (BASE_GRID_COLOR, 1.6, sorted(strong))):
             starts, ends = [], []
@@ -509,38 +555,101 @@ class ModelViewport(QWidget):
             p.add_mesh(pv.PolyData(points, lines=cells), color=STORY_GRID_COLOR,
                        line_width=1.0, pickable=False)
 
-        # Grid bubbles at the outer end of each line, on the lowest drawn story
+        # Grid bubbles at the outer end of each line, on the lowest drawn story.
+        # In an elevation, only the lines crossing it, below the base.
         z = min(strong)
         pad = 0.035 * size
-        bubble_pts = [(l.ordinate, y0 - pad, z) for l in g.x] + \
-                     [(x0 - pad, l.ordinate, z) for l in g.y]
-        bubbles = [l.label for l in g.x] + [l.label for l in g.y]
+        plane = self.plane(model)
+        if plane is not None and plane[0] == 0:      # elevation on an X line: Y lines
+            bubble_pts = [(plane[1], l.ordinate, base - 2 * pad) for l in g.y]
+            bubbles = [l.label for l in g.y]
+        elif plane is not None and plane[0] == 1:    # elevation on a Y line: X lines
+            bubble_pts = [(l.ordinate, plane[1], base - 2 * pad) for l in g.x]
+            bubbles = [l.label for l in g.x]
+        else:
+            bubble_pts = [(l.ordinate, y0 - pad, z) for l in g.x] + \
+                         [(x0 - pad, l.ordinate, z) for l in g.y]
+            bubbles = [l.label for l in g.x] + [l.label for l in g.y]
         p.add_point_labels(np.array(bubble_pts, float), bubbles, font_size=12, bold=True,
                            point_size=1, shape="rounded_rect", shape_color="white",
                            shape_opacity=1.0, text_color=AXIS_COLOR,
                            always_visible=True, pickable=False)
 
-        # Story names and elevations, at the far corner
-        story_pts = [(x1 + pad, y0, s.elevation) for s in g.stories]
-        story_txt = [f"{s.name}  {s.elevation:g}" for s in g.stories]
+        # Story names and elevations, beside the building (a plan shows only its own)
+        stories = levels if plan_only else g.stories
+        if plane is not None and plane[0] == 0:
+            story_pts = [(plane[1], y1 + pad, s.elevation) for s in stories]
+        elif plane is not None and plane[0] == 1:
+            story_pts = [(x1 + pad, plane[1], s.elevation) for s in stories]
+        else:
+            story_pts = [(x1 + pad, y0, s.elevation) for s in stories]
+        story_txt = [f"{s.name}  {s.elevation:g}" for s in stories]
         p.add_point_labels(np.array(story_pts, float), story_txt, font_size=10,
                            point_size=1, shape_opacity=0.0, text_color="#555555",
                            always_visible=True, pickable=False)
 
     def _draw_grid_points(self, model, size):
         """Clickable grid intersections for "Draw nodes" mode."""
+        plane = self.plane(model)
         pts = model.grid.intersections(self._story_levels(model))
-        free = [pt for pt in pts if model.find_node(*pt) is None]
+        free = [pt for pt in pts if model.find_node(*pt) is None and self.in_view(pt, plane)]
         if not free:
+            where = f"on {self.active_story} " if self.active_story else ""
+            self.plotter.add_text(
+                f"Draw nodes: every grid point {where}already has a node.\n"
+                "Add grid lines or stories in Grid data (Ctrl+G).",
+                position="upper_left", font_size=10, color=GRID_POINT_COLOR)
             return
         self._grid_points = free
         self._grid_actor = self.plotter.add_mesh(
             pv.PolyData(np.array(free, float)), color=GRID_POINT_COLOR, point_size=11,
             render_points_as_spheres=True, opacity=0.55, pickable=True)
+    # ------------------------------------------------------------ 2D views
+    def plane(self, model):
+        """(axis, value) of the 2D plane shown (axis 0 = X, 1 = Y, 2 = Z), or None in 3D."""
+        f, g = self.view_filter, model.grid
+        if not f or g is None:
+            return None
+        kind, name = f
+        if kind == "story":
+            s = next((s for s in g.stories if s.name == name), None)
+            return (2, s.elevation) if s else None
+        lines = g.x if kind == "x" else g.y
+        line = next((l for l in lines if l.label == name), None)
+        return (0 if kind == "x" else 1, line.ordinate) if line else None
+
+    @staticmethod
+    def in_view(xyz, plane, tol=1e-6):
+        return plane is None or abs(xyz[plane[0]] - plane[1]) <= tol
+
+    def view_title(self, model):
+        plane = self.plane(model)
+        if plane is None:
+            return ""
+        kind, name = self.view_filter
+        axis, value = plane
+        if kind == "story":
+            return f"Plan View - {name} - Z = {value:g}"
+        return f"Elevation View - {name} - {'XY'[axis]} = {value:g}"
+
+    def set_view_filter(self, view_filter, model):
+        """Show one story plan, one grid line elevation, or (None) everything in 3D."""
+        self.view_filter = view_filter
+        plane = self.plane(model)
+        if plane is None:
+            self.view_filter = None
+        elif view_filter[0] == "story":
+            self.last_plan = view_filter
+        else:
+            self.last_elevation = view_filter
+        self._pending_camera = {None: self.home_view if self.home_view != "3d" else "3d",
+                                0: "yz", 1: "zx", 2: "xy"}[None if plane is None else plane[0]]
+
     # ------------------------------------------------------------ camera
     def set_view(self, view):
         """Look straight at a plane ("xy", "yz", "zx") without perspective, or "3d"."""
         p = self.plotter
+        self.is_2d = view != "3d"
         if view == "3d":
             p.disable_parallel_projection()
             p.view_isometric()
@@ -551,8 +660,201 @@ class ModelViewport(QWidget):
         p.render()
 
     def reset_camera(self):
-        self.set_view("3d")
+        self.set_view(self.home_view)
 
     def close(self):
         self.plotter.close()
         super().close()
+
+
+SHARED_SETTINGS = ("show_labels", "show_deformed", "show_grid", "grid_mode",
+                   "add_node_mode", "active_story", "rotation_lock")
+
+
+class ViewArea(QWidget):
+    """One 3D view, or two side by side like ETABS: a plan (XY) view and a 3D view.
+
+    Display settings apply to every view. The view clicked last is the active
+    one (outlined in blue); the view buttons and Reset camera act on it.
+    """
+
+    picked = Signal(object, object, bool)
+    active_changed = Signal(object)
+    step_requested = Signal(object, int)   # view, -1 (up / previous) or +1 (down / next)
+    switch_requested = Signal(object)      # view: flip between plan and elevation
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._splitter = QSplitter(Qt.Horizontal, self)
+        self._splitter.setChildrenCollapsible(False)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self._splitter)
+        self.views = []
+        self._frames = []
+        self._last_draw = None
+        self.active = self._add_view("3d")
+
+    # ---------------------------------------------------------- views
+    def _add_view(self, home_view):
+        frame = QFrame()
+        frame.setObjectName("viewFrame")
+        box = QVBoxLayout(frame)
+        box.setContentsMargins(2, 2, 2, 2)
+        box.setSpacing(0)
+        view = ModelViewport(frame, home_view=home_view)
+        view.header = self._header(view)
+        box.addWidget(view.header)
+        box.addWidget(view)
+        if self.views:  # a new view starts with the same display settings
+            for name in SHARED_SETTINGS:
+                setattr(view, name, getattr(self.views[0], name))
+        view.picked.connect(self.picked)
+        view.activated.connect(self.set_active)
+        self.views.append(view)
+        self._frames.append(frame)
+        # the plan view goes on the left, as in ETABS
+        self._splitter.insertWidget(0 if home_view == "xy" else self._splitter.count(), frame)
+        return view
+
+    def _header(self, view):
+        """Bar above a 2D view: its title, small arrows to the next story or grid
+        line, and a button to switch between plan and elevation."""
+        bar = QWidget()
+        bar.setStyleSheet("QWidget { background: #f2f7fc; } "
+                          "QLabel { color: #1f6fb5; font-weight: bold; padding: 2px 6px; }")
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(2, 1, 2, 1)
+        row.setSpacing(1)
+        view.header_title = QLabel()
+        row.addWidget(view.header_title)
+        row.addStretch(1)
+        buttons = []
+        for step in (-1, 1):
+            btn = QToolButton()
+            btn.setAutoRaise(True)
+            btn.clicked.connect(lambda _=False, s=step: self.step_requested.emit(view, s))
+            row.addWidget(btn)
+            buttons.append(btn)
+        view.header_arrows = buttons
+        swap = QToolButton()
+        swap.setAutoRaise(True)
+        swap.setIcon(icon("mode:swap"))
+        swap.setToolTip("Switch between plan and elevation")
+        swap.clicked.connect(lambda: self.switch_requested.emit(view))
+        row.addWidget(swap)
+        bar.hide()
+        return bar
+
+    def update_headers(self, model):
+        """Show the header bar on 2D views, with arrows that fit plan or elevation."""
+        for view in self.views:
+            f = view.view_filter
+            view.header.setVisible(f is not None)
+            if f is None:
+                continue
+            view.header_title.setText(view.view_title(model))
+            up, down = view.header_arrows
+            if f[0] == "story":
+                up.setArrowType(Qt.UpArrow)
+                up.setToolTip("Story above (Page Up)")
+                down.setArrowType(Qt.DownArrow)
+                down.setToolTip("Story below (Page Down)")
+            else:
+                up.setArrowType(Qt.LeftArrow)
+                up.setToolTip("Previous grid line (Page Up)")
+                down.setArrowType(Qt.RightArrow)
+                down.setToolTip("Next grid line (Page Down)")
+
+    def visible_views(self):
+        return [v for v, f in zip(self.views, self._frames) if not f.isHidden()]
+
+    @property
+    def two_views(self):
+        return len(self.visible_views()) > 1
+
+    def set_two_views(self, on):
+        """Show or hide the plan view next to the 3D view."""
+        if on and len(self.views) == 1:
+            plan = self._add_view("xy")
+            if self._last_draw is not None:
+                plan.draw(*self._last_draw, reset_camera=True)
+            else:
+                plan.set_view("xy")
+        elif len(self.views) > 1:
+            self._frames[1].setVisible(on)
+            if on and self._last_draw is not None:
+                self.views[1].draw(*self._last_draw)
+        if on:
+            sizes = [1] * self._splitter.count()
+            self._splitter.setSizes([s * 1000 for s in sizes])
+        self.set_active(self.views[1] if on else self.views[0])
+
+    def set_active(self, view):
+        changed = view is not getattr(self, "active", None)
+        self.active = view
+        if changed:
+            self.active_changed.emit(view)
+        many = self.two_views
+        for v, frame in zip(self.views, self._frames):
+            color = "#1f6fb5" if many and v is view else "transparent"
+            frame.setStyleSheet(f"QFrame#viewFrame {{ border: 2px solid {color}; }}")
+
+    # ---------------------------------------------- same API as one view
+    def draw(self, model, selection=None, results=None, reset_camera=False):
+        self._last_draw = (model, selection, results)
+        for view in self.visible_views():
+            view.draw(model, selection, results, reset_camera)
+        self.update_headers(model)
+
+    def set_view(self, view):
+        self.active.set_view(view)
+
+    def set_view_filter(self, view_filter):
+        """2D view (story plan / grid elevation) for the active view; None = 3D."""
+        view = self.active
+        if self._last_draw is None:
+            view.view_filter = view_filter
+            return
+        model = self._last_draw[0]
+        view.set_view_filter(view_filter, model)
+        view.draw(*self._last_draw)
+        self.update_headers(model)
+
+    def reset_camera(self):
+        self.active.reset_camera()
+
+    @property
+    def free_grid_points(self):
+        """Grid points "Draw nodes" can still place a node on (any visible view)."""
+        return max((v._grid_points for v in self.visible_views()), key=len, default=[])
+
+    # The first (3D) view, for code and tests that work with one view
+    @property
+    def plotter(self):
+        return self.views[0].plotter
+
+    def pick(self, x, y):
+        return self.views[0].pick(x, y)
+
+    def display_position(self, xyz):
+        return self.views[0].display_position(xyz)
+
+    def close(self):
+        for view in self.views:
+            view.close()
+        super().close()
+
+
+def _shared_setting(name):
+    def get(self):
+        return getattr(self.views[0], name)
+
+    def set_(self, value):
+        for view in self.views:
+            setattr(view, name, value)
+    return property(get, set_)
+
+
+for _name in SHARED_SETTINGS:
+    setattr(ViewArea, _name, _shared_setting(_name))

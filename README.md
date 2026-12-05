@@ -31,6 +31,7 @@ nothing is hidden or locked in.
 **Import**
 - **ETABS models** from the `.e2k` text export: stories, grids, materials, frame
   sections, beams, columns, braces, supports, loads and self-weight
+- **OpenSeesPy scripts** (`.py`): elastic 3D and 2D frame models
 
 **Code and analysis**
 - **Live code panel**: the OpenSeesPy script updates as you build. Changed lines
@@ -39,10 +40,17 @@ nothing is hidden or locked in.
 - Run the analysis from the app (F5) and view the deformed shape
 
 **Viewing**
+- **Two views** side by side, like ETABS: a plan view and a 3D view (Ctrl+2)
+- **Plan** views of one story and **Elevation** views of one grid line, with small
+  arrows (and Page Up / Page Down) to step between stories and grid lines
 - Grid options: ETABS-style grid lines, a 3D grid box, or a single XY / YZ / ZX plane
-- Straight-on **XY, YZ, ZX** views and the **3D** view
+- Straight-on **XY, YZ, ZX** views and the **3D** view; 2D views pan instead of rotating
 - Lock mouse rotation: free, Z up (turntable), or about X, Y or Z only
+- Toolbar icons next to every dropdown, kept in sync
+
+**Files**
 - Projects saved as readable JSON (`*.osg.json`)
+- Closing (or opening another model) with unsaved changes asks Save / Don't save / Cancel
 
 ## Installation
 
@@ -105,8 +113,25 @@ Select two nodes before **Add element** to connect them; select nodes before
   rigid diaphragms, end releases, insertion points, springs, masses and load
   combinations. **Check the imported model against ETABS before relying on it.**
 
+### Importing an OpenSeesPy script
+
+**File → Import OpenSeesPy script (.py)** reads the model an existing script builds:
+3D and 2D models, nodes, supports, `elasticBeamColumn` members, nodal loads and
+`-beamUniform` element loads (lumped to member ends). 2D models are placed in the X-Z
+plane. The script runs in a separate process with OpenSees replaced by a recorder and
+stops at the first `analyze()`; only import scripts you trust. Nonlinear elements,
+materials, masses and constraints are listed as not imported.
+
 ### Viewing
 
+- **2 views** (Ctrl+2) shows a plan view next to the 3D view, like ETABS. Click a view
+  to make it active; the view buttons act on the active view.
+- **3D | Plan | Elevation** switches the active view between the whole model, one
+  story, and one grid line; the dropdown next to it picks which story or grid line.
+- Small arrows step to the next story (▲ ▼) or grid line (◀ ▶): on the toolbar, in the
+  bar above each 2D view, or with **Page Up / Page Down**. The ⇄ button in that bar
+  flips the view between plan and elevation.
+- In 2D views, dragging moves the drawing (no rotation) and the wheel zooms.
 - **Grid** checkbox (G) and the grid dropdown choose which grid is shown.
 - **XY / YZ / ZX** look straight at a plane; **3D** (R) returns to the 3D view.
 - **Rotate** locks mouse rotation. Shift+drag pans, the wheel zooms.
@@ -123,9 +148,10 @@ Select two nodes before **Add element** to connect them; select nodes before
 
 ```
 opensees_gui/
-├── core/       model data, grid, JSON save/load, frame generator, ETABS import (no GUI code)
+├── core/       model data, grid, JSON save/load, frame generator, ETABS and
+│               OpenSeesPy import (no GUI code)
 ├── codegen/    Model -> OpenSeesPy script
-├── gui/        PySide6 windows, 3D viewport, property panel, code panel, dialogs
+├── gui/        PySide6 windows, 3D views, property panel, code panel, dialogs, icons
 ├── runner.py   runs a generated script in a separate process
 └── dev.py      dev mode: restarts the app when you save a file
 examples/       sample projects and a sample ETABS .e2k file
@@ -140,6 +166,8 @@ Done so far:
 - [x] Live OpenSeesPy code panel, export and run
 - [x] ETABS-style grid and stories; click grid points to add nodes
 - [x] ETABS `.e2k` import (frames)
+- [x] OpenSeesPy script import (elastic 3D and 2D frames)
+- [x] Two views, story plans and grid line elevations
 
 Next (good places to help):
 

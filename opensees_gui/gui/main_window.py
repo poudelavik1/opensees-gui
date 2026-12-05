@@ -3,9 +3,10 @@
 import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox,
+                               QComboBox,
                                QDockWidget, QFileDialog, QInputDialog, QLabel,
                                QToolButton,
                                QMainWindow, QMessageBox, QPlainTextEdit,
@@ -16,14 +17,16 @@ from ..codegen import generate_script
 from ..core import build_frame, load_model, save_model
 from ..core.io import FILE_FILTER
 from ..core.etabs_import import build_model, parse_e2k
+from ..core.opensees_import import import_opensees_script
 from ..core.model import Model
 from ..runner import run_script
 from .code_panel import CodePanel
 from .dialogs import (AddElementDialog, AddNodeDialog, FrameGeneratorDialog,
                       ImportPatternsDialog)
 from .grid_dialog import GridDialog
+from .icons import icon
 from .property_panel import PropertyPanel
-from .viewport import GRID_MODES, ROTATION_LOCKS, ModelViewport
+from .viewport import GRID_MODES, ROTATION_LOCKS, ViewArea
 
 GROUPS = (("nodes", "Nodes"), ("sections", "Sections"),
           ("elements", "Elements"), ("loads", "Loads"))
@@ -38,9 +41,12 @@ class MainWindow(QMainWindow):
         self.results = None
         self._temp_dir = None
 
-        self.viewport = ModelViewport(self)
+        self.viewport = ViewArea(self)  # one 3D view, or plan + 3D like ETABS
         self.setCentralWidget(self.viewport)
         self.viewport.picked.connect(self._on_viewport_pick)
+        self.viewport.active_changed.connect(lambda _v: self._sync_plane_combo())
+        self.viewport.step_requested.connect(self._step_view)
+        self.viewport.switch_requested.connect(self._switch_view)
 
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
@@ -93,12 +99,15 @@ class MainWindow(QMainWindow):
         self.act_save_as = a("Save &As...", self.save_project_as, QKeySequence.SaveAs)
         self.act_import_etabs = a("&Import ETABS model (.e2k)...", self.import_etabs,
                                   tip="Read an ETABS .e2k text export")
+        self.act_import_ops = a("Import &OpenSeesPy script (.py)...", self.import_opensees,
+                                tip="Read the model from an existing OpenSeesPy script")
         self.act_export = a("&Export OpenSeesPy script...", self.export_script, "Ctrl+E",
                             "Write the model as a Python script")
         for act in (self.act_new, self.act_open, self.act_save, self.act_save_as):
             file_menu.addAction(act)
         file_menu.addSeparator()
         file_menu.addAction(self.act_import_etabs)
+        file_menu.addAction(self.act_import_ops)
         file_menu.addAction(self.act_export)
         file_menu.addSeparator()
         file_menu.addAction(a("&Quit", self.close, QKeySequence.Quit))
@@ -152,6 +161,13 @@ class MainWindow(QMainWindow):
         self.act_grid.setCheckable(True)
         self.act_grid.setChecked(True)
         self.act_grid.toggled.connect(self._toggle_grid)
+        self.act_two_views = QAction("&Two views (plan + 3D)", self)
+        self.act_two_views.setShortcut(QKeySequence("Ctrl+2"))
+        self.act_two_views.setCheckable(True)
+        self.act_two_views.setStatusTip("Show a plan view next to the 3D view, like ETABS")
+        self.act_two_views.toggled.connect(self._toggle_two_views)
+        view_menu.addAction(self.act_two_views)
+        view_menu.addSeparator()
         view_menu.addAction(self.act_grid)
         view_menu.addAction(self.act_labels)
         view_menu.addAction(self.act_deformed)
@@ -170,6 +186,10 @@ class MainWindow(QMainWindow):
         self.addToolBarBreak()
         tb = self.addToolBar("Grid and view")
         tb.setObjectName("GridToolbar")
+        tb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)  # grid tools: icon + text
+        tb.setIconSize(QSize(24, 24))
+        tb.setStyleSheet("QToolButton:checked { background: #dcebf8; color: #16324f; border: 1px solid #1f6fb5; "
+                         "border-radius: 4px; }")
 
         # Grid on/off checkbox, kept in step with View > Grid
         self.grid_check = QCheckBox("Grid")
@@ -179,48 +199,136 @@ class MainWindow(QMainWindow):
         self.act_grid.toggled.connect(self.grid_check.setChecked)
         tb.addWidget(self.grid_check)
 
-        # Which grid to show
+        # Which grid to show: dropdown, plus one icon button per option
         self.grid_combo = QComboBox()
         self.grid_combo.setToolTip("Which grid to show")
-        for key, text in GRID_MODES:
-            self.grid_combo.addItem(text, key)
-        self.grid_combo.currentIndexChanged.connect(self._grid_mode_changed)
         tb.addWidget(self.grid_combo)
+        self.grid_buttons = self._option_buttons(
+            tb, self.grid_combo, "grid", GRID_MODES, self._grid_mode_changed)
 
         # Straight-on views (no perspective), and back to 3D
         tb.addSeparator()
-        tb.addWidget(QLabel(" View: "))
-        for view, tip in (("xy", "Look straight down at the XY plane (plan)"),
-                          ("yz", "Look straight at the YZ plane (along X)"),
-                          ("zx", "Look straight at the ZX plane (along Y)"),
-                          ("3d", "Back to the 3D view (R)")):
-            btn = QToolButton()
-            btn.setText(view.upper())
-            btn.setToolTip(tip)
-            btn.clicked.connect(lambda _=False, v=view: self.viewport.set_view(v))
+        for view, tip in (("xy", "XY view: look straight down at the plan"),
+                          ("yz", "YZ view: look straight along X"),
+                          ("zx", "ZX view: look straight along Y"),
+                          ("3d", "3D view (R)")):
+            btn = self._icon_button(f"view:{view}", tip)
+            btn.clicked.connect(lambda _=False, v=view: self._view_button(v))
             tb.addWidget(btn)
 
-        # Lock mouse rotation of the structure to one axis
-        tb.addWidget(QLabel(" Rotate: "))
-        self.rotate_combo = QComboBox()
-        self.rotate_combo.setToolTip("Lock mouse rotation to one axis. "
-                                     "Shift+drag still pans, the wheel still zooms.")
-        for key, text in ROTATION_LOCKS:
-            self.rotate_combo.addItem(text, key)
-        self.rotate_combo.currentIndexChanged.connect(self._rotation_lock_changed)
-        tb.addWidget(self.rotate_combo)
+        two = QToolButton()
+        two.setDefaultAction(self.act_two_views)
+        self.act_two_views.setIcon(icon("view:two"))
+        self.act_two_views.setText("2 views")
+        self.act_two_views.setToolTip("Two views: plan and 3D side by side, like ETABS (Ctrl+2)")
+        two.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        two.setIconSize(QSize(24, 24))
+        two.setAutoRaise(True)
+        tb.addWidget(two)
 
-        # ETABS-style grid: edit it, draw nodes on it, choose the story
+        # 3D / Plan / Elevation switch for the active view, like ETABS
         tb.addSeparator()
-        grid_tb = tb
-        grid_tb.addAction(self.act_grid_data)
-        grid_tb.addAction(self.act_draw_nodes)
-        grid_tb.addWidget(QLabel(" Story: "))
+        self.mode_group = QButtonGroup(self)
+        self.mode_group.setExclusive(True)
+        self.mode_buttons = {}
+        for mode, text, tip in (("3d", "3D", "3D view of everything"),
+                                ("plan", "Plan", "Plan view of one story"),
+                                ("elevation", "Elevation", "Elevation view of one grid line")):
+            btn = QToolButton()
+            btn.setIcon(icon(f"mode:{mode}"))
+            btn.setText(text)
+            btn.setToolTip(tip)
+            btn.setCheckable(True)
+            btn.setAutoRaise(True)
+            btn.setIconSize(QSize(22, 22))
+            btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+            btn.clicked.connect(lambda _=False, m=mode: self.set_view_mode(m))
+            self.mode_group.addButton(btn)
+            self.mode_buttons[mode] = btn
+            tb.addWidget(btn)
+        self.mode_buttons["3d"].setChecked(True)
+
+        # 2D view of the active view: one story plan or one grid line elevation
+        self.plane_combo = QComboBox()
+        self.plane_combo.setToolTip("2D view: show one story (plan) or one grid line "
+                                    "(elevation) in the active view, like ETABS")
+        self.plane_combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        self.plane_combo.currentIndexChanged.connect(self._plane_changed)
+        tb.addWidget(self.plane_combo)
+        self.plane_arrows = []
+        for step in (-1, 1):
+            btn = QToolButton()
+            btn.setAutoRaise(True)
+            btn.clicked.connect(lambda _=False, s=step: self._step_plane(s))
+            tb.addWidget(btn)
+            self.plane_arrows.append(btn)
+        for key, step in (("PgUp", -1), ("PgDown", 1)):
+            shortcut = QAction(self)
+            shortcut.setShortcut(QKeySequence(key))
+            shortcut.triggered.connect(lambda _=False, s=step: self._step_plane(s))
+            self.addAction(shortcut)
+
+        # Lock mouse rotation of the structure to one axis: dropdown + icons
+        tb.addSeparator()
+        self.rotate_combo = QComboBox()
+        self.rotate_combo.setToolTip("Mouse rotation. Shift+drag still pans, the wheel zooms.")
+        tb.addWidget(self.rotate_combo)
+        self.rotate_buttons = self._option_buttons(
+            tb, self.rotate_combo, "rotate", ROTATION_LOCKS, self._rotation_lock_changed,
+            tip_prefix="Rotate: ")
+
+        # Third row: ETABS-style grid tools (edit it, draw nodes on it, choose the story)
+        self.addToolBarBreak()
+        tb = self.addToolBar("Grid tools")
+        tb.setObjectName("GridToolsToolbar")
+        tb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        tb.setIconSize(QSize(24, 24))
+        tb.setStyleSheet("QToolButton:checked { background: #dcebf8; color: #16324f; "
+                         "border: 1px solid #1f6fb5; border-radius: 4px; }")
+        self.act_grid_data.setIcon(icon("tool:grid_data"))
+        self.act_draw_nodes.setIcon(icon("tool:draw_nodes"))
+        self.act_fill_grid.setIcon(icon("tool:fill_grid"))
+        tb.addAction(self.act_grid_data)
+        tb.addAction(self.act_draw_nodes)
         self.story_combo = QComboBox()
         self.story_combo.setToolTip("Story to draw nodes on (and to highlight in the grid)")
         self.story_combo.currentIndexChanged.connect(self._story_changed)
-        grid_tb.addWidget(self.story_combo)
-        grid_tb.addAction(self.act_fill_grid)
+        tb.addWidget(self.story_combo)
+        tb.addAction(self.act_fill_grid)
+
+    def _icon_button(self, icon_name, tip, checkable=False):
+        btn = QToolButton()
+        btn.setIcon(icon(icon_name))
+        btn.setIconSize(QSize(24, 24))
+        btn.setToolTip(tip)
+        btn.setCheckable(checkable)
+        btn.setAutoRaise(True)
+        return btn
+
+    def _option_buttons(self, tb, combo, prefix, options, on_change, tip_prefix=""):
+        """Fill `combo` with icon items and add a matching exclusive icon button for
+        each option. Picking either one updates the other."""
+        group = QButtonGroup(self)
+        group.setExclusive(True)
+        buttons = []
+        for i, (key, text) in enumerate(options):
+            combo.addItem(icon(f"{prefix}:{key}"), text, key)
+            btn = self._icon_button(f"{prefix}:{key}", tip_prefix + text, checkable=True)
+            btn.clicked.connect(lambda _=False, i=i: combo.setCurrentIndex(i))
+            group.addButton(btn, i)
+            buttons.append(btn)
+            tb.addWidget(btn)
+        combo.setIconSize(QSize(20, 20))
+        combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        combo.setMinimumContentsLength(14)
+        buttons[0].setChecked(True)
+
+        def changed(index):
+            if 0 <= index < len(buttons):
+                buttons[index].setChecked(True)
+            on_change(index)
+        combo.currentIndexChanged.connect(changed)
+        return buttons
     # -------------------------------------------------------------- state
     def model_changed(self, keep_selection=False):
         self.dirty = True
@@ -230,6 +338,7 @@ class MainWindow(QMainWindow):
     def refresh(self, keep_selection=True, reset_camera=False):
         selection = self.selected_items() if keep_selection else []
         self._refresh_story_combo()
+        self._refresh_plane_combo()
         self._rebuild_tree()
         self.set_selection(selection, redraw=False)
         self.viewport.draw(self.model, self.selected_items(), self.results, reset_camera)
@@ -398,13 +507,137 @@ class MainWindow(QMainWindow):
         self.viewport.active_story = self.story_combo.currentData()
         self.viewport.draw(self.model, self.selected_items(), self.results)
 
+    # ------------------------------------------------------- 2D views
+    # The dropdown stores "story:Story1" / "x:A" / "y:1" (Qt cannot look up tuples).
+    @staticmethod
+    def _plane_key(view_filter):
+        return "" if view_filter is None else f"{view_filter[0]}:{view_filter[1]}"
+
+    @staticmethod
+    def _plane_filter(key):
+        return tuple(key.split(":", 1)) if key else None
+
+    def _plane_items(self):
+        """(text, filter) for the 2D dropdown: 3D, each story (top first), each grid line."""
+        g = self.model.grid
+        items = [("3D view (everything)", None)]
+        items += [(f"Plan: {s.name} (Z = {s.elevation:g})", ("story", s.name))
+                  for s in reversed(g.stories)]
+        items += [(f"Elevation: {l.label} (X = {l.ordinate:g})", ("x", l.label)) for l in g.x]
+        items += [(f"Elevation: {l.label} (Y = {l.ordinate:g})", ("y", l.label)) for l in g.y]
+        return items
+
+    def _refresh_plane_combo(self):
+        items = self._plane_items()
+        if [self.plane_combo.itemData(i) for i in range(self.plane_combo.count())] == \
+                [self._plane_key(f) for _, f in items]:
+            return self._sync_plane_combo()
+        self.plane_combo.blockSignals(True)
+        self.plane_combo.clear()
+        for text, f in items:
+            self.plane_combo.addItem(text, self._plane_key(f))
+        self.plane_combo.blockSignals(False)
+        # a view whose story or grid line was deleted goes back to 3D
+        for view in self.viewport.views:
+            if view.view_filter is not None and view.plane(self.model) is None:
+                view.view_filter = None
+        self._sync_plane_combo()
+
+    def _sync_plane_combo(self):
+        """Show the active view's 2D setting in the dropdown."""
+        f = self.viewport.active.view_filter
+        index = self.plane_combo.findData(self._plane_key(f))
+        self.plane_combo.blockSignals(True)
+        self.plane_combo.setCurrentIndex(max(index, 0))
+        self.plane_combo.blockSignals(False)
+        mode = "3d" if f is None else "plan" if f[0] == "story" else "elevation"
+        self.mode_buttons[mode].setChecked(True)
+        up, down = self.plane_arrows
+        if mode == "elevation":
+            up.setArrowType(Qt.LeftArrow)
+            up.setToolTip("Previous grid line (Page Up)")
+            down.setArrowType(Qt.RightArrow)
+            down.setToolTip("Next grid line (Page Down)")
+        else:
+            up.setArrowType(Qt.UpArrow)
+            up.setToolTip("Story above (Page Up)")
+            down.setArrowType(Qt.DownArrow)
+            down.setToolTip("Story below (Page Down)")
+
+    def _plane_changed(self, _index):
+        f = self._plane_filter(self.plane_combo.currentData())
+        self.viewport.set_view_filter(f)
+        if f and f[0] == "story":  # drawing nodes happens on the story you look at
+            self.story_combo.setCurrentIndex(max(self.story_combo.findData(f[1]), 0))
+        self.statusBar().showMessage(self.viewport.active.view_title(self.model) or "3D view")
+        self._sync_plane_combo()
+
+    def set_view_mode(self, mode):
+        """3D, Plan or Elevation in the active view. Plan opens the story in the Story
+        box (or the last plan shown); Elevation the last elevation (or grid line A)."""
+        view, g = self.viewport.active, self.model.grid
+        if mode == "3d":
+            target = None
+        elif mode == "plan":
+            story = self.story_combo.currentData()
+            target = (("story", story) if story else view.last_plan
+                      or ("story", g.stories[-1].name) if g.stories else None)
+        else:
+            target = view.last_elevation or (("x", g.x[0].label) if g.x else
+                                             ("y", g.y[0].label) if g.y else None)
+        self.plane_combo.setCurrentIndex(max(self.plane_combo.findData(self._plane_key(target)), 0))
+        if mode == "3d":
+            view.set_view("3d")
+        self._sync_plane_combo()
+
+    def _switch_view(self, view):
+        """Header button: flip that view between plan and elevation."""
+        self.viewport.set_active(view)
+        f = view.view_filter
+        self.set_view_mode("elevation" if f and f[0] == "story" else "plan")
+
+    def _step_view(self, view, step):
+        """Header arrows: step that view to the next story or grid line."""
+        self.viewport.set_active(view)
+        self._sync_plane_combo()
+        self._step_plane(step)
+
+    def _step_plane(self, step):
+        """Up/down arrows: the next story or grid line of the same kind."""
+        f = self._plane_filter(self.plane_combo.currentData())
+        if f is None:  # from 3D, the arrows start at the top story
+            return self.plane_combo.setCurrentIndex(1 if self.plane_combo.count() > 1 else 0)
+        same = [i for i in range(self.plane_combo.count())
+                if (self.plane_combo.itemData(i) or "").startswith(f[0] + ":")]
+        pos = same.index(self.plane_combo.currentIndex()) + step
+        if 0 <= pos < len(same):
+            self.plane_combo.setCurrentIndex(same[pos])
+
+    def _view_button(self, view):
+        if view == "3d" and self.viewport.active.view_filter is not None:
+            return self.set_view_mode("3d")   # back to 3D shows everything again
+        self.viewport.set_view(view)
+
+    def _toggle_two_views(self, on):
+        self.viewport.set_two_views(on)
+        self.statusBar().showMessage("Two views: click a view to make it active; "
+                                     "the view buttons act on the active view." if on else "One view")
+
     def _toggle_draw_nodes(self, on):
         self.viewport.add_node_mode = on
-        if on:
+        self.viewport.draw(self.model, self.selected_items(), self.results)
+        if not on:
+            return
+        if self.viewport.free_grid_points:
             self._print("Draw nodes: click a green grid point to add a node there "
                         "(nodes on the Base story are fixed). Pick a story to work on one "
                         "floor at a time. Press D again to stop.")
-        self.viewport.draw(self.model, self.selected_items(), self.results)
+        else:
+            total = len(self.model.grid.intersections())
+            self._print(f"Draw nodes: all {total} grid points already have nodes, so there "
+                        "are no green points to click. Add grid lines or stories with "
+                        "Model > Grid data (Ctrl+G), delete some nodes, or start a new "
+                        "model (File > New).")
 
     def edit_grid(self):
         dlg = GridDialog(self.model.grid, self)
@@ -585,6 +818,46 @@ class MainWindow(QMainWindow):
             "Details, including anything not imported, are in the Output panel. "
             "Save the project to keep it.")
 
+    def import_opensees(self, path=None, ask=True):
+        """File > Import OpenSeesPy script: read the model an existing script builds."""
+        if not self._confirm_discard():
+            return
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(self, "Import OpenSeesPy script", "",
+                                                  "Python script (*.py);;All files (*)")
+        if not path:
+            return
+        if ask and QMessageBox.question(
+                self, "Import OpenSeesPy script",
+                "To read the model, the script is run in a separate Python process with "
+                "OpenSees replaced by a recorder. It stops at the first analyze(), so no "
+                "analysis is run, but any other Python code in the script does run.\n\n"
+                "Only import scripts you trust. Continue?",
+                QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Yes) != QMessageBox.Yes:
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            model, report = import_opensees_script(path)
+        except Exception as exc:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.critical(self, "Import OpenSeesPy script", f"Could not import {path}:\n{exc}")
+            return
+        QApplication.restoreOverrideCursor()
+        if not model.elements:
+            QMessageBox.warning(self, "Import OpenSeesPy script",
+                                "No elastic beam-column elements were found.\n\n"
+                                + "\n".join(report))
+            return
+        self.model, self.path, self.results, self.dirty = model, None, None, True
+        self.refresh(keep_selection=False, reset_camera=True)
+        self._print(f"Imported OpenSeesPy script {path}\n  - " + "\n  - ".join(report))
+        problems = self.model.validate()
+        self._print("Model check: " + ("passed." if not problems else
+                                       f"{len(problems)} problem(s), see Model > Check model."))
+        QMessageBox.information(self, "Import OpenSeesPy script",
+                                report[0] + "\n\nDetails, including anything not imported, "
+                                "are in the Output panel. Save the project to keep it.")
+
     def export_script(self):
         try:
             code = generate_script(self.model)
@@ -633,11 +906,18 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ files
     def _confirm_discard(self):
+        """Before closing or replacing the model: offer to save unsaved changes.
+
+        Returns True when it is fine to continue (saved, or the user chose not to).
+        """
         if not self.dirty:
             return True
+        name = self.path.name if self.path else "this model"
         answer = QMessageBox.question(
-            self, "Unsaved changes", "Discard unsaved changes?",
-            QMessageBox.Discard | QMessageBox.Cancel)
+            self, "Save changes?", f"Do you want to save the changes to {name}?",
+            QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Save)
+        if answer == QMessageBox.Save:
+            return bool(self.save_project())  # cancelled Save As: stay open
         return answer == QMessageBox.Discard
 
     def new_project(self):
