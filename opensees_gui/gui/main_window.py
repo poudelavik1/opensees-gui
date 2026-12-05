@@ -18,6 +18,7 @@ from ..core import build_frame, load_model, save_model
 from ..core.io import FILE_FILTER
 from ..core.e2k_import import build_model, parse_e2k
 from ..core.opensees_import import import_opensees_script
+from ..core.history import UndoHistory
 from ..core.model import Model
 from ..runner import run_script
 from .code_panel import CodePanel
@@ -36,6 +37,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.model = Model()
+        self.history = UndoHistory(self.model.to_dict())  # Ctrl+Z / Ctrl+Y
         self.path: Path | None = None
         self.dirty = False
         self.results = None
@@ -67,6 +69,7 @@ class MainWindow(QMainWindow):
         log_dock = self._dock(self.log, "Output", Qt.BottomDockWidgetArea)
 
         self._build_actions()
+        self._update_undo_actions()
         self.resize(1500, 900)
         self.resizeDocks([code_dock], [560], Qt.Horizontal)
         self.resizeDocks([props_dock, code_dock], [270, 700], Qt.Vertical)
@@ -111,6 +114,13 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.act_export)
         file_menu.addSeparator()
         file_menu.addAction(a("&Quit", self.close, QKeySequence.Quit))
+
+        edit_menu = self.menuBar().addMenu("&Edit")
+        self.act_undo = a("&Undo", self.undo, QKeySequence.Undo, "Undo the last change (Ctrl+Z)")
+        self.act_redo = a("&Redo", self.redo, QKeySequence.Redo, "Redo what was undone (Ctrl+Y)")
+        self.act_redo.setShortcuts([QKeySequence.Redo, QKeySequence("Ctrl+Shift+Z")])
+        edit_menu.addAction(self.act_undo)
+        edit_menu.addAction(self.act_redo)
 
         model_menu = self.menuBar().addMenu("&Model")
         self.act_frame = a("Generate 3D &frame...", self.generate_frame,
@@ -177,7 +187,8 @@ class MainWindow(QMainWindow):
 
         tb = self.addToolBar("Main")
         tb.setObjectName("MainToolbar")
-        for act in (self.act_new, self.act_open, self.act_save, None, self.act_frame,
+        for act in (self.act_new, self.act_open, self.act_save, None, self.act_undo,
+                    self.act_redo, None, self.act_frame,
                     self.act_node, self.act_section, self.act_element, self.act_load,
                     self.act_delete, None, self.act_check, self.act_export, self.act_run):
             tb.addSeparator() if act is None else tb.addAction(act)
@@ -331,9 +342,44 @@ class MainWindow(QMainWindow):
         return buttons
     # -------------------------------------------------------------- state
     def model_changed(self, keep_selection=False):
-        self.dirty = True
+        self._record()
         self.results = None  # old results no longer match the model
         self.refresh(keep_selection=keep_selection)
+
+    # ------------------------------------------------------- undo / redo
+    def _record(self):
+        """Add the current model to the undo history (after a change)."""
+        if self.history.push(self.model.to_dict()):
+            self.dirty = True
+        self._update_undo_actions()
+
+    def _new_history(self, saved):
+        """A new, opened, generated or imported model starts a fresh history."""
+        self.history.reset(self.model.to_dict(), saved=saved)
+        self._update_undo_actions()
+
+    def _update_undo_actions(self):
+        self.act_undo.setEnabled(self.history.can_undo)
+        self.act_redo.setEnabled(self.history.can_redo)
+
+    def undo(self):
+        self._restore(self.history.undo(), "Undo")
+
+    def redo(self):
+        self._restore(self.history.redo(), "Redo")
+
+    def _restore(self, state, what):
+        if state is None:
+            self.statusBar().showMessage(f"Nothing to {what.lower()}")
+            return
+        self.model = Model.from_dict(state)
+        self.results = None
+        self.dirty = not self.history.is_saved
+        self.refresh(keep_selection=True)
+        self._update_undo_actions()
+        self.statusBar().showMessage(f"{what}: {len(self.model.nodes)} nodes, "
+                                     f"{len(self.model.elements)} elements, "
+                                     f"{len(self.model.loads)} loads")
 
     def refresh(self, keep_selection=True, reset_camera=False):
         selection = self.selected_items() if keep_selection else []
@@ -654,7 +700,7 @@ class MainWindow(QMainWindow):
         dlg = GridDialog(self.model.grid, self)
         if dlg.exec():
             self.model.grid = dlg.grid()
-            self.dirty = True
+            self._record()
             self.refresh(reset_camera=not self.model.nodes)
             g = self.model.grid
             self._print(f"Grid: {len(g.x)} X lines, {len(g.y)} Y lines, "
@@ -713,6 +759,7 @@ class MainWindow(QMainWindow):
             self.model = build_frame(dlg.parameters())
             self.path, self.results = None, None
             self.dirty = True
+            self._new_history(saved=False)
             self.refresh(keep_selection=False, reset_camera=True)
             self._print(f"Generated frame: {len(self.model.nodes)} nodes, "
                         f"{len(self.model.elements)} elements.")
@@ -817,6 +864,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Import .e2k model", f"Could not import {path}:\n{exc}")
             return
         self.model, self.path, self.results, self.dirty = model, None, None, True
+        self._new_history(saved=False)
         self.refresh(keep_selection=False, reset_camera=True)
         self._print(f"Imported .e2k model {path}\n  - " + "\n  - ".join(report))
         problems = self.model.validate()
@@ -860,6 +908,7 @@ class MainWindow(QMainWindow):
                                 + "\n".join(report))
             return
         self.model, self.path, self.results, self.dirty = model, None, None, True
+        self._new_history(saved=False)
         self.refresh(keep_selection=False, reset_camera=True)
         self._print(f"Imported OpenSeesPy script {path}\n  - " + "\n  - ".join(report))
         problems = self.model.validate()
@@ -934,6 +983,7 @@ class MainWindow(QMainWindow):
     def new_project(self):
         if self._confirm_discard():
             self.model, self.path, self.results, self.dirty = Model(), None, None, False
+            self._new_history(saved=True)
             self.refresh(keep_selection=False, reset_camera=True)
 
     def open_project(self, path=None):
@@ -949,6 +999,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Open", f"Could not open {path}:\n{exc}")
             return
         self.path, self.results, self.dirty = Path(path).resolve(), None, False
+        self._new_history(saved=True)
         self.refresh(keep_selection=False, reset_camera=True)
         self._print(f"Opened {path}")
 
@@ -957,6 +1008,7 @@ class MainWindow(QMainWindow):
             return self.save_project_as()
         save_model(self.model, self.path)
         self.dirty = False
+        self.history.mark_saved()
         self.refresh()
         self._print(f"Saved {self.path}")
         return True

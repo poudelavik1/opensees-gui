@@ -26,6 +26,7 @@ nothing is hidden or locked in.
 - **Generate 3D frame** for regular multi-storey buildings in one step
 - Supports (6-DOF fixity), elastic beam-column sections, nodal forces and moments
 - Select many items at once and assign properties to all of them
+- **Undo / redo** every change (Ctrl+Z, Ctrl+Y)
 - Model check: missing supports, zero-length or unconnected members, and more
 
 **Import**
@@ -89,6 +90,13 @@ python -m opensees_gui examples/three_story_frame.osg.json # open a sample proje
 **Add node** (N), **Add section**, **Add element** (E), **Add load** (L).
 Select two nodes before **Add element** to connect them; select nodes before
 **Add load** to load each of them.
+
+### Undo and redo
+
+**Edit → Undo** (Ctrl+Z) reverses the last change: adding or deleting items, Properties,
+grid data, drawing nodes, loads. **Edit → Redo** (Ctrl+Y or Ctrl+Shift+Z) brings it back.
+Undoing back to the saved state clears the unsaved-changes mark. New, Open, Generate
+frame and imports start a fresh history.
 
 ### Selecting and assigning properties
 
@@ -170,11 +178,11 @@ Done so far:
 - [x] `.e2k` import (frames)
 - [x] OpenSeesPy script import (elastic 3D and 2D frames)
 - [x] Two views, story plans and grid line elevations
+- [x] Undo / redo
 
 Next (good places to help):
 
 - [ ] Draw beams and columns by clicking between grid points
-- [ ] Undo / redo
 - [ ] Nodal masses and modal (eigen) analysis
 - [ ] Distributed (element) loads and load combinations
 - [ ] Rigid diaphragms and end releases (also for the .e2k import)
