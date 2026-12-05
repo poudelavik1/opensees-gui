@@ -49,6 +49,8 @@ nothing is hidden or locked in.
 - Straight-on **XY, YZ, ZX** views and the **3D** view; 2D views pan instead of rotating
 - Lock mouse rotation: free, Z up (turntable), or about X, Y or Z only
 - Toolbar icons next to every dropdown, kept in sync
+- Smooth on large models: node numbers are hidden while you rotate, pan or zoom and come
+  back when you stop; load arrows are drawn in one batch
 
 **Files**
 - Projects saved as readable JSON (`*.osg.json`)
@@ -154,6 +156,9 @@ materials, masses and constraints are listed as not imported.
   bar above each 2D view, or with **Page Up / Page Down**. The ⇄ button in that bar
   flips the view between plan and elevation.
 - In 2D views, dragging moves the drawing (no rotation) and the wheel zooms.
+- For the smoothest 3D on a laptop with two graphics chips, set Python to use the
+  dedicated GPU (Windows: Settings → System → Display → Graphics → add `python.exe` →
+  High performance) and keep the graphics driver up to date.
 - **Grid** checkbox (G) and the grid dropdown choose which grid is shown.
 - **XY / YZ / ZX** look straight at a plane; **3D** (R) returns to the 3D view.
 - **Rotate** locks mouse rotation. Shift+drag pans, the wheel zooms.

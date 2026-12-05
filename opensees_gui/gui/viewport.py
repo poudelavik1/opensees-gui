@@ -8,7 +8,7 @@ import numpy as np
 import pyvista as pv
 import vtk
 from pyvistaqt import QtInteractor
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QSplitter, QToolButton,
                                QVBoxLayout, QWidget)
 
@@ -117,6 +117,47 @@ def dashed_lines(starts, ends, dash, gap):
     return np.array(points), np.array(cells)
 
 
+_ARROW_TEMPLATE = None
+
+
+def _arrow_template():
+    """Points and triangles of one arrow of length 1 along +X (made once)."""
+    global _ARROW_TEMPLATE
+    if _ARROW_TEMPLATE is None:
+        arrow = pv.Arrow(start=(0.0, 0.0, 0.0), direction=(1.0, 0.0, 0.0), scale=1.0)
+        arrow = arrow.triangulate()
+        _ARROW_TEMPLATE = (np.asarray(arrow.points, float),
+                           np.asarray(arrow.faces).reshape(-1, 4)[:, 1:])
+    return _ARROW_TEMPLATE
+
+
+def arrows_mesh(starts, directions, lengths, tags):
+    """Many arrows as one mesh, built with numpy instead of one pv.Arrow each.
+
+    starts, directions: (k, 3); lengths, tags: (k,). Cell data "load" holds each
+    arrow's tag, so a picked cell tells which load was clicked.
+    """
+    pts, tris = _arrow_template()
+    starts = np.asarray(starts, float).reshape(-1, 3)
+    d = np.asarray(directions, float).reshape(-1, 3)
+    d = d / np.linalg.norm(d, axis=1, keepdims=True)
+    lengths = np.asarray(lengths, float).reshape(-1)
+    # two unit vectors square to each direction
+    helper = np.where(np.abs(d[:, 2:3]) < 0.9, [[0.0, 0.0, 1.0]], [[1.0, 0.0, 0.0]])
+    u = np.cross(d, helper)
+    u /= np.linalg.norm(u, axis=1, keepdims=True)
+    v = np.cross(d, u)
+    world = (pts[None, :, 0:1] * d[:, None, :] + pts[None, :, 1:2] * u[:, None, :]
+             + pts[None, :, 2:3] * v[:, None, :])
+    world = starts[:, None, :] + lengths[:, None, None] * world
+    k, n = len(starts), len(pts)
+    faces = tris[None, :, :] + (np.arange(k) * n)[:, None, None]
+    faces = np.hstack([np.full((k * len(tris), 1), 3), faces.reshape(-1, 3)]).ravel()
+    mesh = pv.PolyData(world.reshape(-1, 3), faces)
+    mesh.cell_data["load"] = np.repeat(np.asarray(tags), len(tris))
+    return mesh
+
+
 def normalize_selection(selection):
     """Accept None, one (kind, tag) pair, or a list of pairs."""
     if not selection:
@@ -168,6 +209,13 @@ class ModelViewport(QWidget):
         self._press_pos = None
         self._last_pos = None
         self._locked_drag = False
+        self._drag_from = None          # any mouse button down: where it started
+        self._label_actor = None        # node numbers, hidden while the view moves
+        self._labels_hidden = False
+        self._wheel_timer = QTimer(self)
+        self._wheel_timer.setSingleShot(True)
+        self._wheel_timer.setInterval(300)
+        self._wheel_timer.timeout.connect(self._show_labels_again)
         self.rotation_lock = None  # None (free), "turntable", "x", "y" or "z"
 
         self._node_picker = vtk.vtkPointPicker()
@@ -185,8 +233,34 @@ class ModelViewport(QWidget):
         self.plotter.interactor.installEventFilter(self)
 
     # ------------------------------------------------------------ mouse
+    def _hide_labels_while_moving(self):
+        if self._label_actor is not None and not self._labels_hidden:
+            self._label_actor.SetVisibility(False)
+            self._labels_hidden = True
+
+    def _show_labels_again(self):
+        if self._labels_hidden and self._label_actor is not None:
+            self._label_actor.SetVisibility(True)
+            self.plotter.render()
+        self._labels_hidden = False
+
     def eventFilter(self, obj, event):
         etype = event.type()
+        # Smooth motion: node numbers are hidden while dragging or zooming
+        if etype == QEvent.MouseButtonPress:
+            self._drag_from = event.position()
+        elif etype == QEvent.MouseMove and self._drag_from is not None and event.buttons():
+            pos = event.position()
+            if (abs(pos.x() - self._drag_from.x()) > CLICK_PIXELS
+                    or abs(pos.y() - self._drag_from.y()) > CLICK_PIXELS):
+                self._hide_labels_while_moving()
+        elif etype == QEvent.MouseButtonRelease and not event.buttons():
+            self._drag_from = None
+            if self._labels_hidden:
+                QTimer.singleShot(0, self._show_labels_again)
+        elif etype == QEvent.Wheel:
+            self._hide_labels_while_moving()
+            self._wheel_timer.start()       # shown again 0.3 s after the last scroll
         if etype == QEvent.MouseButtonPress:
             self.activated.emit(self)
         if etype == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
@@ -340,6 +414,7 @@ class ModelViewport(QWidget):
         self._node_actor = self._element_actor = self._grid_actor = None
         self._node_tags, self._element_tags, self._grid_points = [], [], []
         self._load_meshes = []
+        self._label_actor, self._labels_hidden = None, False
         size = scene_size(model)
         selection = normalize_selection(selection)
         plane = self.plane(model)
@@ -404,9 +479,12 @@ class ModelViewport(QWidget):
                                       render_points_as_spheres=True, pickable=True)
         self._node_tags = tags
         if self.show_labels:
-            p.add_point_labels(points, [str(t) for t in tags], font_size=10,
-                               point_size=1, shape_opacity=0.0, text_color="#555555",
-                               always_visible=True, pickable=False)
+            # Kept so they can be hidden while the view moves: drawing hundreds of
+            # labels every frame is what makes rotating slow.
+            self._label_actor = p.add_point_labels(
+                points, [str(t) for t in tags], font_size=10, point_size=1,
+                shape_opacity=0.0, text_color="#555555", always_visible=True,
+                pickable=False)
 
         # Supports
         supported = [model.nodes[t].coords for t in tags if model.nodes[t].is_supported]
@@ -418,7 +496,7 @@ class ModelViewport(QWidget):
 
         # Point loads (forces only). Each arrow is clickable and selects its load.
         sel_loads = {tag for kind, tag in selection if kind == "loads"}
-        arrows = {False: [], True: []}  # selected? -> arrow meshes
+        arrows = {False: ([], [], [], []), True: ([], [], [], [])}  # starts, dirs, lengths, tags
         for load in sorted(model.loads.values(), key=lambda l: l.tag):
             if load.node not in index:
                 continue
@@ -427,14 +505,15 @@ class ModelViewport(QWidget):
             if norm > 0:
                 d = f / norm
                 length = (0.11 if load.tag in sel_loads else 0.08) * size  # selected: bigger
-                start = np.array(model.nodes[load.node].coords) - d * length
-                arrow = pv.Arrow(start=start, direction=d, scale=length)
-                arrow.cell_data["load"] = np.full(arrow.n_cells, load.tag)
-                arrows[load.tag in sel_loads].append(arrow)
+                group = arrows[load.tag in sel_loads]
+                group[0].append(np.array(model.nodes[load.node].coords) - d * length)
+                group[1].append(d)
+                group[2].append(length)
+                group[3].append(load.tag)
         self._load_meshes = []
-        for selected, meshes in arrows.items():
-            if meshes:
-                mesh = pv.merge(meshes) if len(meshes) > 1 else meshes[0]
+        for selected, (starts, dirs, lengths, tags_) in arrows.items():
+            if tags_:
+                mesh = arrows_mesh(starts, dirs, lengths, tags_)
                 actor = p.add_mesh(mesh, color=SELECTED_COLOR if selected else LOAD_COLOR,
                                    pickable=True)
                 self._load_meshes.append((actor, mesh))
