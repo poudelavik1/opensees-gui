@@ -517,26 +517,24 @@ class MainWindow(QMainWindow):
     def _plane_filter(key):
         return tuple(key.split(":", 1)) if key else None
 
-    def _plane_items(self):
-        """(text, filter) for the 2D dropdown: 3D, each story (top first), each grid line."""
+    def _view_mode(self, view=None):
+        f = (view or self.viewport.active).view_filter
+        return "3d" if f is None else "plan" if f[0] == "story" else "elevation"
+
+    def _plane_items(self, mode):
+        """(text, filter) for the 2D dropdown: only plans in Plan mode (top story
+        first), only grid lines in Elevation mode."""
         g = self.model.grid
-        items = [("3D view (everything)", None)]
-        items += [(f"Plan: {s.name} (Z = {s.elevation:g})", ("story", s.name))
-                  for s in reversed(g.stories)]
-        items += [(f"Elevation: {l.label} (X = {l.ordinate:g})", ("x", l.label)) for l in g.x]
-        items += [(f"Elevation: {l.label} (Y = {l.ordinate:g})", ("y", l.label)) for l in g.y]
-        return items
+        if mode == "plan":
+            return [(f"Plan: {s.name} (Z = {s.elevation:g})", ("story", s.name))
+                    for s in reversed(g.stories)]
+        if mode == "elevation":
+            return ([(f"Elevation: {l.label} (X = {l.ordinate:g})", ("x", l.label)) for l in g.x]
+                    + [(f"Elevation: {l.label} (Y = {l.ordinate:g})", ("y", l.label))
+                       for l in g.y])
+        return [("3D view (everything)", None)]
 
     def _refresh_plane_combo(self):
-        items = self._plane_items()
-        if [self.plane_combo.itemData(i) for i in range(self.plane_combo.count())] == \
-                [self._plane_key(f) for _, f in items]:
-            return self._sync_plane_combo()
-        self.plane_combo.blockSignals(True)
-        self.plane_combo.clear()
-        for text, f in items:
-            self.plane_combo.addItem(text, self._plane_key(f))
-        self.plane_combo.blockSignals(False)
         # a view whose story or grid line was deleted goes back to 3D
         for view in self.viewport.views:
             if view.view_filter is not None and view.plane(self.model) is None:
@@ -544,15 +542,24 @@ class MainWindow(QMainWindow):
         self._sync_plane_combo()
 
     def _sync_plane_combo(self):
-        """Show the active view's 2D setting in the dropdown."""
-        f = self.viewport.active.view_filter
-        index = self.plane_combo.findData(self._plane_key(f))
+        """Fill the dropdown for the active view's mode and select its story / grid line."""
+        mode = self._view_mode()
+        items = self._plane_items(mode)
+        keys = [self._plane_key(f) for _, f in items]
         self.plane_combo.blockSignals(True)
+        if [self.plane_combo.itemData(i) for i in range(self.plane_combo.count())] != keys:
+            self.plane_combo.clear()
+            for (text, _), key in zip(items, keys):
+                self.plane_combo.addItem(text, key)
+        index = self.plane_combo.findData(self._plane_key(self.viewport.active.view_filter))
         self.plane_combo.setCurrentIndex(max(index, 0))
         self.plane_combo.blockSignals(False)
-        mode = "3d" if f is None else "plan" if f[0] == "story" else "elevation"
+        in_2d = mode != "3d"
+        self.plane_combo.setEnabled(in_2d)
         self.mode_buttons[mode].setChecked(True)
         up, down = self.plane_arrows
+        for arrow in self.plane_arrows:
+            arrow.setEnabled(in_2d)
         if mode == "elevation":
             up.setArrowType(Qt.LeftArrow)
             up.setToolTip("Previous grid line (Page Up)")
@@ -564,13 +571,18 @@ class MainWindow(QMainWindow):
             down.setArrowType(Qt.DownArrow)
             down.setToolTip("Story below (Page Down)")
 
-    def _plane_changed(self, _index):
-        f = self._plane_filter(self.plane_combo.currentData())
-        self.viewport.set_view_filter(f)
-        if f and f[0] == "story":  # drawing nodes happens on the story you look at
-            self.story_combo.setCurrentIndex(max(self.story_combo.findData(f[1]), 0))
+    def _show_plane(self, view_filter):
+        """Show a story plan / grid elevation (or None: 3D) in the active view."""
+        self.viewport.set_view_filter(view_filter)
+        if view_filter and view_filter[0] == "story":  # nodes are drawn on the story you see
+            self.story_combo.setCurrentIndex(max(self.story_combo.findData(view_filter[1]), 0))
         self.statusBar().showMessage(self.viewport.active.view_title(self.model) or "3D view")
         self._sync_plane_combo()
+
+    def _plane_changed(self, _index):
+        f = self._plane_filter(self.plane_combo.currentData())
+        if f is not None:
+            self._show_plane(f)
 
     def set_view_mode(self, mode):
         """3D, Plan or Elevation in the active view. Plan opens the story in the Story
@@ -585,10 +597,9 @@ class MainWindow(QMainWindow):
         else:
             target = view.last_elevation or (("x", g.x[0].label) if g.x else
                                              ("y", g.y[0].label) if g.y else None)
-        self.plane_combo.setCurrentIndex(max(self.plane_combo.findData(self._plane_key(target)), 0))
+        self._show_plane(target)
         if mode == "3d":
             view.set_view("3d")
-        self._sync_plane_combo()
 
     def _switch_view(self, view):
         """Header button: flip that view between plan and elevation."""
@@ -603,15 +614,12 @@ class MainWindow(QMainWindow):
         self._step_plane(step)
 
     def _step_plane(self, step):
-        """Up/down arrows: the next story or grid line of the same kind."""
-        f = self._plane_filter(self.plane_combo.currentData())
-        if f is None:  # from 3D, the arrows start at the top story
-            return self.plane_combo.setCurrentIndex(1 if self.plane_combo.count() > 1 else 0)
-        same = [i for i in range(self.plane_combo.count())
-                if (self.plane_combo.itemData(i) or "").startswith(f[0] + ":")]
-        pos = same.index(self.plane_combo.currentIndex()) + step
-        if 0 <= pos < len(same):
-            self.plane_combo.setCurrentIndex(same[pos])
+        """Arrows / Page Up, Page Down: the next story or grid line in the dropdown."""
+        if self._view_mode() == "3d":
+            return
+        index = self.plane_combo.currentIndex() + step
+        if 0 <= index < self.plane_combo.count():
+            self.plane_combo.setCurrentIndex(index)
 
     def _view_button(self, view):
         if view == "3d" and self.viewport.active.view_filter is not None:
@@ -620,6 +628,9 @@ class MainWindow(QMainWindow):
 
     def _toggle_two_views(self, on):
         self.viewport.set_two_views(on)
+        if on and self.viewport.active.view_filter is None:
+            self.set_view_mode("plan")  # the left view opens as a story plan, like ETABS
+        self._sync_plane_combo()
         self.statusBar().showMessage("Two views: click a view to make it active; "
                                      "the view buttons act on the active view." if on else "One view")
 

@@ -127,7 +127,9 @@ materials, masses and constraints are listed as not imported.
 - **2 views** (Ctrl+2) shows a plan view next to the 3D view, like ETABS. Click a view
   to make it active; the view buttons act on the active view.
 - **3D | Plan | Elevation** switches the active view between the whole model, one
-  story, and one grid line; the dropdown next to it picks which story or grid line.
+  story, and one grid line. The dropdown next to it lists only stories in Plan mode
+  and only grid lines in Elevation mode (it is greyed out in 3D).
+- With **2 views** on, the new left view opens as a plan of the current story.
 - Small arrows step to the next story (▲ ▼) or grid line (◀ ▶): on the toolbar, in the
   bar above each 2D view, or with **Page Up / Page Down**. The ⇄ button in that bar
   flips the view between plan and elevation.
