@@ -51,6 +51,8 @@ nothing is hidden or locked in.
   against time are plotted, with the periods and peak values
 - **Modal analysis**: periods, mode shapes (shown and animated in the 3D view) and the
   share of the mass each mode moves in X, Y, Z and in twisting about Z
+- **Live mode shape viewer**: animated mode shapes in their own window, re-analysed in
+  the background every time you change the model
 - **Response spectrum analysis**: a design spectrum (SDS, SD1, TL) or a spectrum file;
   modal responses combined by CQC or SRSS; base shear and displacements
 - **Member force diagrams** (N, Vy, Vz, T, My, Mz) drawn on the 3D model, and **storey
@@ -238,6 +240,21 @@ Members with fiber sections respond nonlinearly in time history too.
 4. Click a mode to draw its shape in the 3D view; tick **Animate** to see it swing.
    **Save as CSV** exports the table.
 
+A model has only as many modes as it has mass directions (X, Y and Z at each node with
+mass); asking for more gives those, with a note in the script.
+
+### Live mode shape viewer
+
+**Analysis → Mode shape viewer (live)** (Ctrl+Shift+M, also on the toolbar) opens a
+window with the modes listed (period and main direction) and the chosen mode animated
+in its own 3D view. Controls: Play / Pause, previous / next mode, amplitude, speed,
+the undeformed shape, and the number of modes.
+
+With **Live** on, every change to the model (a section, a member, a mass, undo...)
+starts a new modal analysis in the background half a second after you stop editing;
+the app stays responsive and the animation switches to the new modes when they are
+ready, so you can see straight away how an edit changes the periods and shapes.
+
 ### How the results are checked
 
 The test suite (`python -m pytest`) checks the analysis results with methods that do
@@ -255,6 +272,7 @@ not depend on the app's own code:
 | Forces and drifts | Cantilever base moment P·L and constant shear; simply supported beam P·L/4 at midspan; every diagram obeys dM/dx = V; a portal with a rigid beam has column moments P·h/4 and shears P/2; a two-storey shear building's drifts equal storey shear / storey stiffness; the time-history drift envelope equals the peak and the base moment equals k·u·L; response spectrum drifts and column moments equal a separate numpy CQC calculation |
 | Every analysis type | Exported scripts run on their own with plain `python`, and read back with the OpenSeesPy importer |
 | Fiber import | A 3D RC column with every kind of fiber command, Concrete02 / Steel02 / MinMax, `-torsion`, local axes turned 30° and biaxial loads, analysed by the app after import, equals running the original script in OpenSees (to 6 digits, deep in the nonlinear range); a 2D steel portal in the old argument style likewise; periods from imported masses equal the original's; every analysis type exported, re-imported and run again gives identical results |
+| Live mode viewer | The background run gives exactly the regular modal results; doubling a column's stiffness shortens the period by exactly √2 when the viewer updates itself; undo brings the period back; after several quick edits the last one is shown |
 | Imports | An `.e2k` model exported to a script and imported back gives identical results; a 2D script matches running it in OpenSees directly |
 
 ### Response spectrum analysis
@@ -379,6 +397,7 @@ Done so far:
 - [x] Response spectrum analysis (design spectrum or file, CQC / SRSS)
 - [x] Import fiber (nonlinear) members and masses from OpenSeesPy scripts
 - [x] Member force diagrams and storey drifts
+- [x] Live mode shape viewer
 
 Next (good places to help):
 

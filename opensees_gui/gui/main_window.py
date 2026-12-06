@@ -26,6 +26,7 @@ from .analysis_dialogs import (AnalysisSettingsDialog, DriftDialog, ModalDialog,
                                PushoverDialog, SpectrumDialog, TimeHistoryDialog)
 from ..core.results import COMPONENTS, drift_summary
 from .code_panel import CodePanel
+from .mode_viewer import ModeShapeViewer
 from .dialogs import (AddElementDialog, AddNodeDialog, FrameGeneratorDialog,
                       ImportPatternsDialog)
 from .grid_dialog import GridDialog
@@ -178,10 +179,13 @@ class MainWindow(QMainWindow):
                                   "spectrum analysis")
         self.act_run = a("&Run analysis", self.run_analysis, "F5")
         self.act_drifts = a("Storey &drifts...", self.show_drifts, tip="Drift of each storey")
+        self.act_modes = a("&Mode shape viewer (live)...", self.show_mode_viewer, "Ctrl+Shift+M",
+                           "Animated mode shapes that update as you edit the model")
         analysis_menu.addAction(self.act_settings)
         analysis_menu.addAction(self.act_run)
         analysis_menu.addSeparator()
         analysis_menu.addAction(self.act_drifts)
+        analysis_menu.addAction(self.act_modes)
 
         view_menu = self.menuBar().addMenu("&View")
         view_menu.addAction(a("&Reset camera", self.viewport.reset_camera, "R"))
@@ -227,6 +231,7 @@ class MainWindow(QMainWindow):
         self.result_combo.currentIndexChanged.connect(self._result_view_changed)
         tb.addWidget(self.result_combo)
         tb.addAction(self.act_drifts)
+        tb.addAction(self.act_modes)
 
         # Second row: grid and view controls
         self.addToolBarBreak()
@@ -431,6 +436,9 @@ class MainWindow(QMainWindow):
                                      f"{len(self.model.loads)} loads")
 
     def refresh(self, keep_selection=True, reset_camera=False):
+        viewer = getattr(self, "_mode_viewer", None)
+        if viewer is not None and viewer.isVisible():   # live mode shapes follow edits
+            viewer.update_model(self.model.to_dict())
         selection = self.selected_items() if keep_selection else []
         self._refresh_story_combo()
         self._refresh_plane_combo()
@@ -887,6 +895,13 @@ class MainWindow(QMainWindow):
                                          "spectrum analysis to see member forces")
         self.viewport.draw(self.model, self.selected_items(), self.results)
 
+    def show_mode_viewer(self):
+        if getattr(self, "_mode_viewer", None) is None:
+            self._mode_viewer = ModeShapeViewer(self)
+        self._mode_viewer.show()
+        self._mode_viewer.raise_()
+        self._mode_viewer.update_model(self.model.to_dict(), force=True)
+
     def show_drifts(self):
         drifts = (self.results or {}).get("drifts")
         if not drifts:
@@ -1268,6 +1283,9 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         if self._confirm_discard():
+            if getattr(self, "_mode_viewer", None) is not None:
+                self._mode_viewer.close()
+                self._mode_viewer.plotter.close()
             self.viewport.close()
             event.accept()
         else:

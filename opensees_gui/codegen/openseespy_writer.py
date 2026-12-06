@@ -155,8 +155,12 @@ def _modal(w, model: Model) -> None:
     """Eigen analysis: periods, mode shapes and modal participation."""
     a = model.analysis
     masses = model.node_masses()
-    n = max(int(a.n_modes), 1)
-    w(f"# Modal analysis: the first {n} modes")
+    requested = max(int(a.n_modes), 1)
+    # a model has only as many modes as it has mass directions (X, Y, Z per mass)
+    n = min(requested, 3 * len(masses)) if masses else requested
+    w(f"# Modal analysis: the first {n} modes"
+      + (f" (asked for {requested}, but the {len(masses)} node(s) with mass give only {n})"
+         if n < requested else ""))
     w("masses = {" + ", ".join(f"{t}: {_num(m)}" for t, m in sorted(masses.items())) + "}")
     w("try:")
     w(f"    eigenvalues = ops.eigen({n})")

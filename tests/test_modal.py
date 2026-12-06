@@ -161,3 +161,16 @@ def test_first_period_agrees_with_rayleigh_method(tmp_path):
     t_rayleigh = 2 * math.pi / math.sqrt(9.81 * (mv * u).sum() / (mv * u * u).sum())
     assert t_rayleigh <= first_x["period"]
     assert t_rayleigh == pytest.approx(first_x["period"], rel=0.02)
+
+
+def test_more_modes_than_masses_allow(tmp_path):
+    """One mass has 3 modes (X, Y, Z): asking for 12 gives those 3, not a failure."""
+    m = Model()
+    a, b = m.add_node(0, 0, 0, (1,) * 6), m.add_node(0, 0, 3.0)
+    b.mass = 10.0
+    m.add_element(a.tag, b.tag, m.add_section().tag)
+    m.analysis.kind, m.analysis.n_modes = "Modal", 12
+    assert "asked for 12" in generate_script(m)
+    modes = run(m, tmp_path)["modes"]
+    assert len(modes) == 3
+    assert modes[-1]["cumulative_mass_ratio"][:3] == pytest.approx([1.0, 1.0, 1.0])
