@@ -101,12 +101,17 @@ def test_sections_and_column_axes():
     assert col.G == pytest.approx(30e6 / 2.4)
 
 
-def test_loads_lumped_to_nodes():
+def test_loads_add_up():
+    """Uniform frame loads become member loads; self-weight and point loads on frames
+    go to the nodes. Together they add up to the same total."""
     m, _ = build_model(parse_e2k(FRAME))                     # Dead + Live
-    total_z = sum(l.Fz for l in m.loads.values())
+    nodal_z = sum(l.Fz for l in m.loads.values())
+    member_z = sum(ml.w * m.element_length(m.elements[ml.member])
+                   for ml in m.member_loads.values() if ml.direction == "Global Z")
+    assert [ml.w for ml in m.member_loads.values()] == [-12.0]   # the UNIFF on B1, Story1
     weight = 25 * (4 * 0.18 * 3.5 + 2 * 0.15 * 6)             # columns 3.5 m avg, beams
     expected = -(12 * 6 + weight) - 30 - 10
-    assert total_z == pytest.approx(expected)
+    assert nodal_z + member_z == pytest.approx(expected)
     assert sum(l.Fx for l in m.loads.values()) == 0          # EQX not chosen
     m2, _ = build_model(parse_e2k(FRAME), ["EQX"])
     assert sum(l.Fx for l in m2.loads.values()) == pytest.approx(50)

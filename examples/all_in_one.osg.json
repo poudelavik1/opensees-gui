@@ -1076,6 +1076,110 @@
       "Mz": 0.0
     }
   ],
+  "member_loads": [
+    {
+      "tag": 1,
+      "member": 1,
+      "direction": "Global Y",
+      "w": 2.0
+    },
+    {
+      "tag": 2,
+      "member": 3,
+      "direction": "Global Y",
+      "w": 2.0
+    },
+    {
+      "tag": 3,
+      "member": 5,
+      "direction": "Global Y",
+      "w": 2.0
+    },
+    {
+      "tag": 4,
+      "member": 26,
+      "direction": "Global Z",
+      "w": -12.0
+    },
+    {
+      "tag": 5,
+      "member": 27,
+      "direction": "Global Z",
+      "w": -12.0
+    },
+    {
+      "tag": 6,
+      "member": 28,
+      "direction": "Global Z",
+      "w": -12.0
+    },
+    {
+      "tag": 7,
+      "member": 29,
+      "direction": "Global Z",
+      "w": -12.0
+    },
+    {
+      "tag": 8,
+      "member": 30,
+      "direction": "Global Z",
+      "w": -12.0
+    },
+    {
+      "tag": 9,
+      "member": 31,
+      "direction": "Global Z",
+      "w": -12.0
+    },
+    {
+      "tag": 10,
+      "member": 32,
+      "direction": "Global Z",
+      "w": -12.0
+    },
+    {
+      "tag": 11,
+      "member": 33,
+      "direction": "Global Z",
+      "w": -12.0
+    },
+    {
+      "tag": 12,
+      "member": 34,
+      "direction": "Global Z",
+      "w": -12.0
+    },
+    {
+      "tag": 13,
+      "member": 35,
+      "direction": "Global Z",
+      "w": -12.0
+    },
+    {
+      "tag": 14,
+      "member": 36,
+      "direction": "Global Z",
+      "w": -12.0
+    },
+    {
+      "tag": 15,
+      "member": 37,
+      "direction": "Global Z",
+      "w": -12.0
+    },
+    {
+      "tag": 16,
+      "member": 38,
+      "direction": "Global Z",
+      "w": -12.0
+    },
+    {
+      "tag": 17,
+      "member": 39,
+      "direction": "Global Z",
+      "w": -12.0
+    }
+  ],
   "analysis": {
     "kind": "Static",
     "load_steps": 10,

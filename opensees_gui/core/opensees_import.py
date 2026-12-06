@@ -622,7 +622,8 @@ def build_model_from_calls(calls) -> Tuple[Model, List[str]]:
         report.append(f"Loads of {len(loaded)} load patterns ({', '.join(map(str, loaded))}) "
                       "were added together into one set of nodal loads.")
 
-    # Element loads: beam uniform, lumped as wL/2 to each end (global directions)
+    # Element loads: beam uniform -> member loads, converted from the script's local
+    # axes to global directions (exact whatever axes the script used)
     lumped = 0
     for args in ele_loads:
         args = list(args)
@@ -645,7 +646,6 @@ def build_model_from_calls(calls) -> Tuple[Model, List[str]]:
             if e is None or raw is None:
                 continue
             ni, nj = m.nodes[e.node_i].coords, m.nodes[e.node_j].coords
-            length = math.dist(ni, nj)
             x = _unit([b - a for a, b in zip(ni, nj)])
             if ndm == 2:     # local y: x turned +90 degrees in the script's x-y plane
                 wy, wx = (w + [0.0, 0.0])[:2]
@@ -657,9 +657,10 @@ def build_model_from_calls(calls) -> Tuple[Model, List[str]]:
                 y = _unit(_cross(vec, x))
                 z = _cross(x, y)
                 force = [wx * x[k] + wy * y[k] + wz * z[k] for k in range(3)]
-            for node in (e.node_i, e.node_j):
-                for k in range(3):
-                    loads[node][k] += force[k] * length / 2
+            biggest = max(abs(c) for c in force) or 1.0
+            for k, axis in enumerate("XYZ"):
+                if abs(force[k]) > 1e-12 * biggest:
+                    m.add_member_load(etag, f"Global {axis}", force[k])
             lumped += 1
 
     for tag, values in sorted(loads.items()):
@@ -675,10 +676,10 @@ def build_model_from_calls(calls) -> Tuple[Model, List[str]]:
 
     report.insert(0, f"{len(m.nodes)} nodes, {len(m.elements) - n_fiber} elastic and "
                      f"{n_fiber} fiber members, {len(m.sections)} sections, "
-                     f"{len(m.loads)} nodal loads, "
+                     f"{len(m.loads)} nodal loads, {len(m.member_loads)} member loads, "
                      f"{sum(1 for n in m.nodes.values() if n.mass)} nodes with mass.")
     if lumped:
-        report.append(f"{lumped} element load(s) lumped to member ends.")
+        report.append(f"{lumped} uniform element load(s) imported as member loads.")
     if unused:
         report.append(f"{len(unused)} node(s) not connected to an imported member were left out.")
     for what, n in skipped.items():

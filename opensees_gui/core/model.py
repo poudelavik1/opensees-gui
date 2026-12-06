@@ -18,6 +18,7 @@ TRANSF_TYPES = ("Linear", "PDelta", "Corotational")
 FIBER_SHAPES = ("Steel I", "RC rectangle")
 FIBER_ELEMENTS = ("forceBeamColumn", "dispBeamColumn")
 INTEGRATIONS = ("Lobatto", "Legendre", "Radau", "NewtonCotes")
+LOAD_DIRECTIONS = ("Global Z", "Global X", "Global Y", "Local y", "Local z", "Local x")
 ANALYSIS_TYPES = ("Static", "Pushover", "Time history", "Modal", "Response spectrum")
 COMBINATIONS = ("CQC", "SRSS")
 
@@ -172,6 +173,21 @@ class NodalLoad:
 
 
 @dataclass
+class MemberLoad:
+    """Uniform distributed load on a member, per unit length of the member.
+
+    direction: a global axis ("Global Z": w < 0 pulls down, e.g. self-weight or floor
+    load) or one of the member's local axes ("Local y", "Local z", "Local x", the axes
+    the app gives the member; see Conventions in the README).
+    """
+
+    tag: int
+    member: int
+    direction: str = "Global Z"
+    w: float = -10.0
+
+
+@dataclass
 class AnalysisSettings:
     """Static: all loads in load_steps steps (Newton), which also follows nonlinear
     members. Pushover: the vertical loads first, then the control node is pushed
@@ -230,6 +246,7 @@ class Model:
         self.sections: Dict[int, "ElasticSection | FiberSection"] = {}
         self.elements: Dict[int, Element] = {}
         self.loads: Dict[int, NodalLoad] = {}
+        self.member_loads: Dict[int, MemberLoad] = {}
         self.analysis = AnalysisSettings()
         self.grid = GridSystem.uniform()  # drawing grid
 
@@ -279,6 +296,16 @@ class Model:
         self.loads[tag] = load
         return load
 
+    def add_member_load(self, member, direction="Global Z", w=-10.0, tag=None) -> MemberLoad:
+        if member not in self.elements:
+            raise ValueError(f"Element {member} does not exist.")
+        if direction not in LOAD_DIRECTIONS:
+            raise ValueError(f"Unknown load direction '{direction}'.")
+        tag = tag or self._next_tag(self.member_loads)
+        load = MemberLoad(tag, member, direction, float(w))
+        self.member_loads[tag] = load
+        return load
+
     def find_node(self, x, y, z, tol=1e-6) -> Optional[Node]:
         for node in self.nodes.values():
             if math.dist(node.coords, (x, y, z)) <= tol:
@@ -306,7 +333,7 @@ class Model:
         """Remove a node and every element and load attached to it."""
         self.nodes.pop(tag, None)
         for etag in [t for t, e in self.elements.items() if tag in (e.node_i, e.node_j)]:
-            del self.elements[etag]
+            self.remove_element(etag)
         for ltag in [t for t, l in self.loads.items() if l.node == tag]:
             del self.loads[ltag]
 
@@ -317,7 +344,13 @@ class Model:
         self.sections.pop(tag, None)
 
     def remove_element(self, tag: int) -> None:
+        """Remove a member and the loads on it."""
         self.elements.pop(tag, None)
+        for ltag in [t for t, l in self.member_loads.items() if l.member == tag]:
+            del self.member_loads[ltag]
+
+    def remove_member_load(self, tag: int) -> None:
+        self.member_loads.pop(tag, None)
 
     def remove_load(self, tag: int) -> None:
         self.loads.pop(tag, None)
@@ -374,6 +407,11 @@ class Model:
         for l in self.loads.values():
             if l.node not in self.nodes:
                 problems.append(f"Load {l.tag} refers to missing node {l.node}.")
+        for l in self.member_loads.values():
+            if l.member not in self.elements:
+                problems.append(f"Member load {l.tag} refers to missing element {l.member}.")
+            if l.direction not in LOAD_DIRECTIONS:
+                problems.append(f"Member load {l.tag} has unknown direction '{l.direction}'.")
         return problems
 
     def node_masses(self) -> Dict[int, float]:
@@ -385,6 +423,14 @@ class Model:
             for load in self.loads.values():
                 if load.node in self.nodes and load.Fz:
                     masses[load.node] = masses.get(load.node, 0.0) + abs(load.Fz) / a.gravity
+            from .member_loads import member_load_global
+            for load in self.member_loads.values():   # half of each member load per end
+                e = self.elements.get(load.member)
+                if e is None or e.node_i not in self.nodes or e.node_j not in self.nodes:
+                    continue
+                vertical = abs(member_load_global(self, load)[2]) * self.element_length(e)
+                for node in (e.node_i, e.node_j):
+                    masses[node] = masses.get(node, 0.0) + vertical / 2 / a.gravity
         return masses
 
     def record(self):
@@ -469,6 +515,7 @@ class Model:
                          for s in self.sections.values()],
             "elements": [asdict(e) for e in self.elements.values()],
             "loads": [asdict(l) for l in self.loads.values()],
+            "member_loads": [asdict(l) for l in self.member_loads.values()],
             "analysis": asdict(self.analysis),
             "grid": self.grid.to_dict(),
         }
@@ -491,6 +538,9 @@ class Model:
         for d in data.get("loads", []):
             l = _coerce(NodalLoad, d)
             model.loads[l.tag] = l
+        for d in data.get("member_loads", []):
+            l = _coerce(MemberLoad, d)
+            model.member_loads[l.tag] = l
         model.analysis = _coerce(AnalysisSettings, data.get("analysis", {}))
         if "grid" in data:
             model.grid = GridSystem.from_dict(data["grid"])

@@ -135,12 +135,13 @@ class CodePanel(QWidget):
             "sections": [rf"^# {tag}: ", rf"^sec{tag} = ", rf"^beam_column\(.*, sec{tag},"],
             "elements": [rf"^beam_column\({tag},"],
             "loads": [rf"^# load {tag}$"],
+            "member_loads": [rf"^# member load {tag}:"],
         }[kind]
         regexes = [re.compile(p) for p in patterns]
         lines = self.editor.toPlainText().splitlines()
         hits = [i for i, line in enumerate(lines) if any(r.search(line) for r in regexes)]
-        if kind == "loads" and hits:
-            hits.append(hits[0] + 1)  # the ops.load line under the comment
+        if kind in ("loads", "member_loads") and hits:
+            hits.append(hits[0] + 1)  # the ops.load / ops.eleLoad line under the comment
         return hits
 
     def _scroll_to(self, line: int):

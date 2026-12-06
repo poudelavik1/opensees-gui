@@ -115,14 +115,24 @@ def test_2d_script_matches_real_opensees(tmp_path):
         assert y3 == pytest.approx(0, abs=1e-12)
 
 
-def test_uniform_element_load_is_lumped(tmp_path):
+def test_uniform_element_load_is_a_member_load(tmp_path):
+    """eleLoad -beamUniform becomes a real member load: the imported model gives the
+    same displacements as running the original 2D script in OpenSees."""
     script = tmp_path / "beam.py"
     script.write_text(SCRIPT_2D.replace(
         'ops.load(4, 0.0, -10.0, 3.0)',
         'ops.eleLoad("-ele", 3, "-type", "-beamUniform", -5.0)'), encoding="utf-8")
+    truth_file = tmp_path / "truth.json"
+    subprocess.run([sys.executable, str(script), str(truth_file)], check=True, cwd=tmp_path)
+    truth = json.loads(truth_file.read_text())
     m, report = import_opensees_script(script)
-    assert sum(l.Fz for l in m.loads.values()) == pytest.approx(-10 - 5 * 6)
-    assert any("lumped" in r for r in report)
+    assert [(ml.member, ml.direction, ml.w) for ml in m.member_loads.values()] == \
+        [(3, "Global Z", pytest.approx(-5.0))]          # beam 3: local y is up in 2D
+    assert any("member loads" in r for r in report)
+    d = solve(m, tmp_path)
+    for tag, (ux, uy, rz) in truth.items():
+        assert d[tag][0] == pytest.approx(ux, rel=1e-8, abs=1e-12)
+        assert d[tag][2] == pytest.approx(uy, rel=1e-8, abs=1e-12)
 
 
 def test_script_error_keeps_what_was_read(tmp_path):

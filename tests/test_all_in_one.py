@@ -53,6 +53,8 @@ def test_example_uses_every_kind_of_input():
     brace = [e for e in m.elements.values() if m.sections[e.section].name.startswith("Brace")]
     assert len(brace) == 1
     assert sum(l.Fx for l in m.loads.values()) == pytest.approx(30 + 54 + 78)
+    directions = {ml.direction for ml in m.member_loads.values()}
+    assert directions == {"Global Z", "Global Y"}                        # floor load, wind
 
 
 def test_static(tmp_path):
@@ -62,6 +64,9 @@ def test_static(tmp_path):
         force += reaction[:3]
     for load in m.loads.values():
         force += load.values[:3]
+    from opensees_gui.core.member_loads import member_load_global
+    for ml in m.member_loads.values():                        # floor loads and wind
+        force += member_load_global(m, ml) * m.element_length(m.elements[ml.member])
     assert np.abs(force).max() < 1e-6 * 1000                 # reactions balance the loads
     assert [d["story"] for d in r["drifts"]] == ["Story1", "Story2", "Story3"]
     assert len(r["member_forces"]) == len(m.elements)
@@ -72,7 +77,7 @@ def test_pushover(tmp_path):
     p = r["pushover"]
     assert p["steps_done"] == p["steps"] == 60
     peak = max(p["base_shear"])
-    assert 700 < peak < 1000                                  # about 845 kN
+    assert 700 < peak < 1000                                  # about 870 kN
     assert p["base_shear"][-1] < peak                         # softening after the peak
     ground = r["drifts"][0]
     assert ground["ratio_x"] > 2 * max(d["ratio_x"] for d in r["drifts"][1:])   # soft storey

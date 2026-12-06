@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QSplitter, QToolButt
                                QVBoxLayout, QWidget)
 
 from ..core.model import Model
+from ..core.member_loads import diagram_along, member_load_global
 from ..core.results import COMPONENTS, diagram_ends
 from .icons import icon
 
@@ -22,6 +23,7 @@ NODE_COLOR = "#222222"
 SUPPORT_COLOR = "#2a9d8f"
 LOAD_COLOR = "#d62828"
 DEFORMED_COLOR = "#f4a261"
+MEMBER_LOAD_COLOR = "#7b2cbf"   # distributed loads on members
 
 GRID_COLOR = "#9cc9ea"   # dashed grid on the three walls
 AXIS_COLOR = "#1f6fb5"   # x, y, z axes along the edges of the grid box
@@ -409,14 +411,14 @@ class ModelViewport(QWidget):
                     return "grid", self._grid_points[pid]
         if self._load_meshes:
             self._element_picker.InitializePickList()
-            for actor, _ in self._load_meshes:
+            for actor, _, _ in self._load_meshes:
                 self._element_picker.AddPickList(actor)
             if self._element_picker.Pick(x, y, 0, renderer):
                 picked = self._element_picker.GetActor()
                 cid = self._element_picker.GetCellId()
-                for actor, mesh in self._load_meshes:
+                for actor, mesh, kind in self._load_meshes:
                     if actor is picked and 0 <= cid < mesh.n_cells:
-                        return "loads", int(mesh.cell_data["load"][cid])
+                        return kind, int(mesh.cell_data["load"][cid])
         if self._element_actor is not None:
             self._element_picker.InitializePickList()
             self._element_picker.AddPickList(self._element_actor)
@@ -548,16 +550,21 @@ class ModelViewport(QWidget):
         forces = results["member_forces"]
         rows = []
         signed = results.get("forces_signed", True)
+        member_w = results.get("member_loads") or {}
         for e in elems:
             f = forces.get(str(e.tag))
             if f is None:
                 continue
-            if signed:
-                rows.append((e, *diagram_ends(f, component)))
+            if signed:                  # values at stations along the member
+                w = member_w.get(str(e.tag))
+                stations = 11 if w else 2
+                L = float(np.linalg.norm(points[index[e.node_j]] - points[index[e.node_i]]))
+                _, values = diagram_along(f, component, w, L, stations)
+                rows.append((e, list(values)))
             else:                       # combined (e.g. CQC) values: magnitudes only
                 k = COMPONENTS[component][0]
-                rows.append((e, abs(f[k]), abs(f[6 + k])))
-        peak = max((max(abs(a), abs(b)) for _, a, b in rows), default=0.0)
+                rows.append((e, [abs(f[k]), abs(f[6 + k])]))
+        peak = max((max(abs(v) for v in vals) for _, vals in rows), default=0.0)
         title = COMPONENTS[component][1]
         note = results.get("forces_note") or ""
         # rounding noise (e.g. 1e-18 torsion in a frame without any) counts as zero
@@ -571,24 +578,28 @@ class ModelViewport(QWidget):
         outline, labels, label_pts = [], [], []
         # moments act about an axis: draw them along the other one
         side = {"N": 1, "Vy": 1, "T": 1, "Mz": 1, "Vz": 2, "My": 2}[component]
-        for e, s, t in rows:
+        for e, vals in rows:
             pi, pj = points[index[e.node_i]], points[index[e.node_j]]
             x = (pj - pi) / np.linalg.norm(pj - pi)
             vec = np.array(vecxz_for(model, e))
             y = np.cross(vec, x)
             y /= np.linalg.norm(y)
             d = y if side == 1 else np.cross(x, y)
-            a, b = pi + d * s * scale, pj + d * t * scale
-            if s * t >= 0:
-                polys[(s + t) >= 0].append([pi, pj, b, a])
-            else:                                   # crosses zero along the member
-                r = s / (s - t)
-                mid = pi + r * (pj - pi)
-                polys[s > 0].append([pi, mid, a])
-                polys[t > 0].append([mid, pj, b])
-            outline += [a, b]
-            k = int(abs(t) > abs(s))
-            labels.append((max(abs(s), abs(t)), (a, b)[k], (s, t)[k]))
+            base = [pi + (pj - pi) * k / (len(vals) - 1) for k in range(len(vals))]
+            tips = [b + d * v * scale for b, v in zip(base, vals)]
+            for k in range(len(vals) - 1):          # one strip per station interval
+                s, t = vals[k], vals[k + 1]
+                p0, p1, a, b = base[k], base[k + 1], tips[k], tips[k + 1]
+                if s * t >= 0:
+                    polys[(s + t) >= 0].append([p0, p1, b, a])
+                else:                               # crosses zero in this interval
+                    r = s / (s - t)
+                    mid = p0 + r * (p1 - p0)
+                    polys[s > 0].append([p0, mid, a])
+                    polys[t > 0].append([mid, p1, b])
+                outline += [a, b]
+            k = int(np.argmax(np.abs(vals)))
+            labels.append((abs(vals[k]), tips[k], vals[k]))
         for positive, shapes in polys.items():
             if not shapes:
                 continue
@@ -611,6 +622,44 @@ class ModelViewport(QWidget):
             always_visible=True, pickable=False)
         self.plotter.add_text(f"{title}   largest {peak:.4g}" + (f"   ({note})" if note else ""),
                               position="lower_left", font_size=9, color="#333333")
+
+    def _draw_member_loads(self, model, selection, index, points, size, add):
+        """Member loads: a row of arrows along each loaded member, pointing the way the
+        load acts, with tips on the member; clickable, orange when selected."""
+        loads = [ml for ml in sorted(model.member_loads.values(), key=lambda ml: ml.tag)
+                 if ml.member in model.elements and ml.w
+                 and model.elements[ml.member].node_i in index
+                 and model.elements[ml.member].node_j in index]
+        if not loads:
+            return
+        biggest = max(abs(ml.w) for ml in loads)
+        selected = {t for k, t in selection if k == "member_loads"}
+        groups = {False: ([], [], [], []), True: ([], [], [], [])}
+        rails = {False: [], True: []}
+        for ml in loads:
+            e = model.elements[ml.member]
+            pi, pj = points[index[e.node_i]], points[index[e.node_j]]
+            vec = member_load_global(model, ml)
+            d = vec / np.linalg.norm(vec)
+            length = size * (0.035 + 0.035 * abs(ml.w) / biggest)
+            starts, dirs, lens, tags = groups[ml.tag in selected]
+            for s in np.linspace(0.08, 0.92, 6):
+                tip = pi + s * (pj - pi)
+                starts.append(tip - d * length)
+                dirs.append(d)
+                lens.append(length)
+                tags.append(ml.tag)
+            rails[ml.tag in selected].append((pi - d * length, pj - d * length))
+        for is_selected, (starts, dirs, lens, tags) in groups.items():
+            if not tags:
+                continue
+            color = SELECTED_COLOR if is_selected else MEMBER_LOAD_COLOR
+            mesh = arrows_mesh(starts, dirs, lens, tags)
+            actor = add(mesh, color=color, pickable=True)
+            self._load_meshes.append((actor, mesh, "member_loads"))
+            pts = np.array([p for pair in rails[is_selected] for p in pair])
+            segs = np.hstack([[2, 2 * k, 2 * k + 1] for k in range(len(pts) // 2)])
+            add(pv.PolyData(pts, lines=segs), color=color, line_width=2, pickable=False)
 
     def _draw_selection_layer(self, model, selection):
         """Orange highlight of the selection, and the load arrows (a selected load's
@@ -665,7 +714,8 @@ class ModelViewport(QWidget):
                 mesh = arrows_mesh(starts, dirs, lengths, tags_)
                 actor = add(mesh, color=SELECTED_COLOR if selected else LOAD_COLOR,
                             pickable=True)
-                self._load_meshes.append((actor, mesh))
+                self._load_meshes.append((actor, mesh, "loads"))
+        self._draw_member_loads(model, selection, index, points, size, add)
 
 
     def update_selection(self, model, selection):
@@ -675,6 +725,7 @@ class ModelViewport(QWidget):
             return False
         for actor in self._selection_actors:
             self.plotter.remove_actor(actor, render=False)
+        self._load_meshes = []
         self._selection_actors = []
         self._draw_selection_layer(model, selection)
         self.plotter.render()

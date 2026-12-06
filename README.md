@@ -27,6 +27,8 @@ nothing is hidden or locked in.
 - **Draw beams** and **Draw columns** by clicking grid points, and **Draw nodes** on the grid
 - **Generate 3D frame** for regular multi-storey buildings in one step
 - Supports (6-DOF fixity), elastic sections, nodal forces and moments
+- **Member (distributed) loads**: uniform loads along members, in a global direction
+  (floor load, wind) or along the member's local axes
 - **Nonlinear fiber sections**: steel I-shapes (Steel02) and reinforced-concrete
   rectangles (Concrete01 + Steel02 bars), for members that can yield
 - Select many items at once and assign properties to all of them
@@ -110,7 +112,9 @@ python -m opensees_gui examples/three_story_frame.osg.json # open a sample proje
 - columns and beams drawn on the grid, plus a steel brace
 - **nonlinear fiber sections**: RC columns on the ground storey, steel I beams on the
   first floor; elastic (cracked) concrete columns and beams above
-- gravity loads, triangular lateral loads in X, and 5 t of equipment mass on the roof
+- gravity loads, triangular lateral loads in X, **member loads** (12 kN/m floor load on
+  the upper floors, 2 kN/m wind on ground-storey columns), and 5 t of equipment mass on
+  the roof
 - analysis settings for every analysis type
 
 Try it:
@@ -121,7 +125,7 @@ python -m opensees_gui examples/all_in_one.osg.json
 
 1. **Run** (F5): static analysis. Set **Show:** to *Bending moment My* for the diagrams,
    and open **Storey drifts**.
-2. **Analysis settings → Pushover**, Run: the curve rises, peaks at about 845 kN near
+2. **Analysis settings → Pushover**, Run: the curve rises, peaks at about 870 kN near
    0.07 m and starts to soften as the RC ground storey yields; the drifts show the
    ground storey taking most of the movement.
 3. **Time history**, **Modal** (12 modes, click a mode and tick Animate) and
@@ -157,6 +161,27 @@ The test suite runs every analysis type on this example (`tests/test_all_in_one.
 Select two nodes before **Add element** to connect them; select nodes before
 **Add load** to load each of them.
 
+### Member loads (distributed loads on beams)
+
+Select members (click them, or **Select → All members**), then **Model → Add member
+load** (Shift+L; also on the toolbar): each gets a uniform load of 10 per unit length
+downwards. In **Properties** set:
+
+- **w**: the load per unit length of the member (kN/m with the default units)
+- **direction**: *Global Z* (w < 0 pulls down: floor and self-weight), *Global X* or
+  *Global Y* (wind, earth pressure), or along the member's own axes *Local y*, *Local z*,
+  *Local x* (see Conventions). A Global Z load on a sloping member is per metre of the
+  member's length.
+
+The loads are drawn as purple arrows along the members (click them to select; orange
+when selected) and listed under **Member loads** in the Model tree. They become
+`eleLoad -beamUniform` commands in the script (converted to the member's local axes),
+so the analysis is exact, not lumped at the nodes. Shear and moment diagrams follow:
+shear varies linearly and moments are curved along loaded members. "Masses from loads"
+counts member loads too (half of each member's load at each end). In pushover and
+time-history analysis, horizontal (Global X / Y) member loads are left out of the
+gravity stage, like horizontal point loads.
+
 ### Undo and redo
 
 **Edit → Undo** (Ctrl+Z) reverses the last change: adding or deleting items, Properties,
@@ -181,8 +206,8 @@ frame and imports start a fresh history.
   `examples/sample_frame.e2k`.
 - Imported: stories, grids, materials, frame sections (rectangular, circular,
   I/wide flange, box/tube, pipe, general, with A/I/J modifiers), beams, columns,
-  braces, restraints, point loads, uniform and point frame loads (lumped to the
-  member ends) and self-weight. Units are converted to kN and m.
+  braces, restraints, point loads, uniform frame loads (as member loads), point loads
+  on frames (lumped to the member ends) and self-weight. Units are converted to kN and m.
 - Not imported yet, and listed in the Output panel: walls and slabs, area loads,
   rigid diaphragms, end releases, insertion points, springs, masses and load
   combinations. **Check the imported model against the original before relying on it.**
@@ -275,6 +300,7 @@ not depend on the app's own code:
 | Modal | Two-storey shear building against the hand formulas (periods, mass share ½ + 1/√5, golden-ratio mode shape); a two-mass cantilever against a separate numpy eigen solution; a 3D building against OpenSees' own `modalProperties`; all modes add up to 100% of the mass; mode shapes are mass-orthogonal; the first period agrees with Rayleigh's method from a static run |
 | Response spectrum | One mass: u = Sa/ω² and V = m·Sa; two masses against a separate numpy calculation with SRSS and CQC; every mode of a 3D building against OpenSees' own `responseSpectrumAnalysis`; a spectrum built from the sample record (by a separate solver) reproduces the time-history peak; doubling the spectrum doubles the results; a spectrum file equals the design spectrum it samples; X and Y pick up their own modes |
 | Forces and drifts | Cantilever base moment P·L and constant shear; simply supported beam P·L/4 at midspan; every diagram obeys dM/dx = V; a portal with a rigid beam has column moments P·h/4 and shears P/2; a two-storey shear building's drifts equal storey shear / storey stiffness; the time-history drift envelope equals the peak and the base moment equals k·u·L; response spectrum drifts and column moments equal a separate numpy CQC calculation |
+| Member loads | Simply supported beam 5wL⁴/384EI and wL²/8; fixed-fixed wL⁴/384EI, wL²/12 and wL²/24; cantilever wL⁴/8EI, wL²/2, wL; a sloping member's reactions equal w × its length; a column under wind gives wH and wH²/2; on a 3D frame with member loads in every direction, every diagram curve ends exactly at the member's end force and all loads balance the reactions; a local load equals its global equivalent; a fiber beam matches 5wL⁴/384EI; an imported `eleLoad` gives the same results as the original script |
 | Every analysis type | Exported scripts run on their own with plain `python`, and read back with the OpenSeesPy importer |
 | Fiber import | A 3D RC column with every kind of fiber command, Concrete02 / Steel02 / MinMax, `-torsion`, local axes turned 30° and biaxial loads, analysed by the app after import, equals running the original script in OpenSees (to 6 digits, deep in the nonlinear range); a 2D steel portal in the old argument style likewise; periods from imported masses equal the original's; every analysis type exported, re-imported and run again gives identical results |
 | Live mode viewer | The background run gives exactly the regular modal results; doubling a column's stiffness shortens the period by exactly √2 when the viewer updates itself; undo brings the period back; after several quick edits the last one is shown |
@@ -332,8 +358,9 @@ have no sign and are drawn as magnitudes.
   including wrappers such as `MinMax`). The fibers are rotated from the script's local
   member axes into this app's, for any orientation; the imported section can be edited
   (element type, integration, points, GJ) in Properties.
-- nodal loads and `-beamUniform` element loads (lumped to member ends); loads of several
-  load patterns are added together
+- nodal loads, and `-beamUniform` element loads as member loads (converted from the
+  script's member axes to global directions); loads of several load patterns are added
+  together
 
 A copy of the script runs in a separate process (in a temporary folder) with OpenSees
 replaced by a recorder: every command is recorded and nothing is analysed, so staged
@@ -365,7 +392,9 @@ so they are not counted twice. Not imported (listed in the report): other elemen
 
 - Z is vertical. Use one consistent unit system (defaults assume kN and m).
 - Element orientation is chosen automatically:
-  - Beams and braces: local y is vertical, so **Iz resists gravity bending**.
+  - Beams and braces: local y is vertical, so **Iz resists gravity bending**. For
+    horizontal members local y points **down**, so a *Local y* member load with w > 0
+    pulls down.
   - Columns: local z = global X, so **Iy resists lateral load in X** and Iz resists
     lateral load in Y.
 
@@ -403,10 +432,11 @@ Done so far:
 - [x] Import fiber (nonlinear) members and masses from OpenSeesPy scripts
 - [x] Member force diagrams and storey drifts
 - [x] Live mode shape viewer
+- [x] Member (distributed) loads, with curved force diagrams
 
 Next (good places to help):
 
-- [ ] Element (distributed) loads on members, without lumping
+- [ ] Point loads part-way along members, and trapezoidal member loads
 - [ ] Distributed (element) loads and load combinations
 - [ ] Rigid diaphragms and end releases (also for the .e2k import)
 - [ ] More fiber shapes and materials (confined concrete, Concrete02, circular sections)

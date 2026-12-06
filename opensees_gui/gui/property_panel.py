@@ -16,20 +16,21 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGridLayout,
                                QSpinBox, QVBoxLayout, QWidget)
 
 from ..core.model import (DOF_LABELS, FIBER_ELEMENTS, FIBER_SHAPES, INTEGRATIONS,
-                          TRANSF_TYPES, Model)
+                          LOAD_DIRECTIONS, TRANSF_TYPES, Model)
 from .widgets import NumberEdit
 
 # Fields that point to other objects in the model, shown as drop-downs.
-REFERENCE_FIELDS = {"node_i": "nodes", "node_j": "nodes", "node": "nodes", "section": "sections"}
+REFERENCE_FIELDS = {"node_i": "nodes", "node_j": "nodes", "node": "nodes", "section": "sections",
+                    "member": "elements"}
 CHOICE_FIELDS = {"transf": TRANSF_TYPES, "shape": FIBER_SHAPES, "element": FIBER_ELEMENTS,
-                 "integration": INTEGRATIONS}
+                 "integration": INTEGRATIONS, "direction": LOAD_DIRECTIONS}
 # Kept as read from a script; shown as a summary, not edited here
 LIST_FIELDS = {"materials", "fibers"}
 # Fields that make no sense to set to one value on many objects at once.
 SINGLE_ONLY_FIELDS = {"x", "y", "z", "node_i", "node_j", "node", "name"}
 
 KIND_NAMES = {"Node": "nodes", "ElasticSection": "sections", "FiberSection": "sections",
-              "ImportedFiberSection": "sections",
+              "ImportedFiberSection": "sections", "MemberLoad": "member loads",
               "Element": "members",
               "NodalLoad": "loads"}
 

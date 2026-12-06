@@ -35,7 +35,7 @@ from .property_panel import PropertyPanel
 from .viewport import GRID_MODES, ROTATION_LOCKS, ViewArea
 
 GROUPS = (("nodes", "Nodes"), ("sections", "Sections"),
-          ("elements", "Elements"), ("loads", "Loads"))
+          ("elements", "Elements"), ("loads", "Loads"), ("member_loads", "Member loads"))
 
 
 class MainWindow(QMainWindow):
@@ -155,17 +155,21 @@ class MainWindow(QMainWindow):
                            tip="Steel I or RC rectangle made of fibers: members can yield")
         self.act_element = a("Add &element...", self.add_element, "E")
         self.act_load = a("Add &load", self.add_load, "L")
+        self.act_member_load = a("Add &member load", self.add_member_load, "Shift+L",
+                                 "Uniform load along each selected member")
         self.act_delete = a("&Delete selected", self.delete_selected, QKeySequence.Delete)
         self.act_check = a("&Check model", self.check_model)
         for act in (self.act_frame, None, self.act_grid_data, self.act_draw_nodes,
                     self.act_draw_beam, self.act_draw_column, self.act_fill_grid, None, self.act_node, self.act_section, self.act_fiber,
-                    self.act_element, self.act_load, None, self.act_delete, self.act_check):
+                    self.act_element, self.act_load, self.act_member_load, None,
+                    self.act_delete, self.act_check):
             model_menu.addSeparator() if act is None else model_menu.addAction(act)
 
         select_menu = self.menuBar().addMenu("&Select")
         select_menu.addAction(a("All &members", lambda: self.select_all("elements"), "Ctrl+M"))
         select_menu.addAction(a("All &nodes", lambda: self.select_all("nodes"), "Ctrl+Shift+N"))
         select_menu.addAction(a("All &loads", lambda: self.select_all("loads")))
+        select_menu.addAction(a("All membe&r loads", lambda: self.select_all("member_loads")))
         select_menu.addAction(a("Loads on &one node...", self.select_loads_of_one_node,
                                 tip="Pick a node and select only its load(s)"))
         select_menu.addAction(a("Loads on selected &node(s)", self.select_loads_of_nodes,
@@ -219,7 +223,7 @@ class MainWindow(QMainWindow):
         for act in (self.act_new, self.act_open, self.act_save, None, self.act_undo,
                     self.act_redo, None, self.act_frame,
                     self.act_node, self.act_section, self.act_element, self.act_load,
-                    self.act_delete, None, self.act_check, self.act_export, self.act_settings,
+                    self.act_member_load, self.act_delete, None, self.act_check, self.act_export, self.act_settings,
                     self.act_run):
             tb.addSeparator() if act is None else tb.addAction(act)
         # what the 3D view shows after an analysis
@@ -229,9 +233,6 @@ class MainWindow(QMainWindow):
         for key, (_, title) in COMPONENTS.items():
             self.result_combo.addItem(f"Show: {title}", key)
         self.result_combo.currentIndexChanged.connect(self._result_view_changed)
-        tb.addWidget(self.result_combo)
-        tb.addAction(self.act_drifts)
-        tb.addAction(self.act_modes)
 
         # Second row: grid and view controls
         self.addToolBarBreak()
@@ -361,6 +362,13 @@ class MainWindow(QMainWindow):
         tb.addWidget(self.story_combo)
         tb.addAction(self.act_fill_grid)
 
+        # Results, on the same row: what the 3D view shows, drifts, mode shapes
+        rb = self.addToolBar("Results")
+        rb.setObjectName("ResultsToolbar")
+        rb.addWidget(self.result_combo)
+        rb.addAction(self.act_drifts)
+        rb.addAction(self.act_modes)
+
     def _icon_button(self, icon_name, tip, checkable=False):
         btn = QToolButton()
         btn.setIcon(icon(icon_name))
@@ -476,6 +484,8 @@ class MainWindow(QMainWindow):
             return f"{obj.tag}: {obj.name}{kind}"
         if key == "elements":
             return f"{obj.tag}: {obj.node_i} -> {obj.node_j}  (sec {obj.section})"
+        if key == "member_loads":
+            return f"{obj.tag}: member {obj.member}  w={obj.w:g}  ({obj.direction})"
         if key == "loads":
             forces = ", ".join(f"{n}={v:g}" for n, v in
                                zip(("Fx", "Fy", "Fz", "Mx", "My", "Mz"), obj.values) if v)
@@ -1022,13 +1032,28 @@ class MainWindow(QMainWindow):
         self._print(f"{len(loads)} load(s) added at node(s) {nodes}. "
                     "Set their values in Properties and press Apply.")
 
+    def add_member_load(self):
+        """A uniform load (default 10 down per unit length) on each selected member."""
+        members = [t for k, t in self.selected_items() if k == "elements"]
+        if not members:
+            QMessageBox.information(self, "Add member load",
+                                    "Select one or more members first (click them, or "
+                                    "Select > All members), then Add member load.")
+            return
+        loads = [self.model.add_member_load(t) for t in members]
+        self.model_changed()
+        self.set_selection([("member_loads", l.tag) for l in loads])
+        self._print(f"{len(loads)} member load(s) added: 10 per unit length downwards "
+                    "(Global Z = -10). Change the value or direction in Properties.")
+
     def delete_selected(self):
         items = self.selected_items()
         if not items:
             return
         remove = {"nodes": self.model.remove_node, "sections": self.model.remove_section,
-                  "elements": self.model.remove_element, "loads": self.model.remove_load}
-        order = {"loads": 0, "elements": 1, "nodes": 2, "sections": 3}
+                  "elements": self.model.remove_element, "loads": self.model.remove_load,
+                  "member_loads": self.model.remove_member_load}
+        order = {"loads": 0, "member_loads": 0, "elements": 1, "nodes": 2, "sections": 3}
         errors = []
         for key, tag in sorted(items, key=lambda kt: order[kt[0]]):
             try:

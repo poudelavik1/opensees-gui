@@ -473,6 +473,29 @@ def generate_script(model: Model, strict: bool = True) -> str:
         w(f"# load {l.tag}")
         w(f"ops.load({l.node}, {', '.join(_num(v) for v in values)})")
 
+    # member (distributed) loads, in each member's local axes, per unit length
+    from ..core.member_loads import member_load_local
+    written = {e.tag for e in elements}
+    staged = pushover or history
+    used_member_loads = {}
+    member_loads = [ml for ml in sorted(model.member_loads.values(), key=lambda ml: ml.tag)
+                    if ml.member in written
+                    and not (staged and ml.direction in ("Global X", "Global Y"))]
+    if member_loads:
+        w("# eleLoad(-ele, member, -type, -beamUniform, Wy, Wz, Wx): local axes, per unit length")
+    for ml in member_loads:
+        wy, wz, wx = member_load_local(model, ml)
+        total = used_member_loads.setdefault(ml.member, [0.0, 0.0, 0.0])
+        for k, v in enumerate((wy, wz, wx)):
+            total[k] += v
+        w(f"# member load {ml.tag}: w = {_num(ml.w)} along {ml.direction}")
+        w(f"ops.eleLoad('-ele', {ml.member}, '-type', '-beamUniform', "
+          f"{_num(wy)}, {_num(wz)}, {_num(wx)})")
+    skipped = len([ml for ml in model.member_loads.values() if ml.member in written]) - \
+        len(member_loads)
+    if skipped:
+        w(f"# {skipped} horizontal member load(s) left out: the push / ground motion "
+          "acts sideways here")
     _result_helpers(w, model)
     w("")
     w("# ------------------------------------------------------------- analysis")
@@ -591,6 +614,9 @@ def generate_script(model: Model, strict: bool = True) -> str:
     w("    'member_forces': forces,")
     w("    'forces_note': forces_note,")
     w("    'forces_signed': not spectrum,   # combined spectrum values have no sign")
+    w("    # member loads (local Wy, Wz, Wx) acting with the forces above, for the diagrams")
+    w("    'member_loads': {} if spectrum or modal else "
+      + repr({str(k): v for k, v in used_member_loads.items()}) + ",")
     w("}")
     w("out = Path(__file__).with_name(Path(__file__).stem + '_results.json')")
     w("out.write_text(json.dumps(results, indent=2))")

@@ -389,8 +389,11 @@ def build_model(f: E2kFile, patterns: Optional[List[str]] = None) -> Tuple[Model
         e = m.elements[etag]
         length = m.element_length(e)
         value = _num(kv.get("FVAL"), 0.0) or 0.0
-        if load_type == "UNIFF":   # w (force/length) -> wL/2 at each end
-            share_i = share_j = value * F / L * length / 2
+        if load_type == "UNIFF":   # uniform: a member load (force per unit length)
+            k = [abs(c) for c in direction].index(1)          # GRAV is (0, 0, -1)
+            m.add_member_load(etag, f"Global {'XYZ'[k]}", value * F / L * direction[k])
+            counts["uniform frame loads (as member loads)"] += 1
+            continue
         else:                      # point force at RDIST (0..1) or DIST along the member
             r = _num(kv.get("RDIST"))
             if r is None:
@@ -399,7 +402,7 @@ def build_model(f: E2kFile, patterns: Optional[List[str]] = None) -> Tuple[Model
         for tag, share in ((e.node_i, share_i), (e.node_j, share_j)):
             for i in range(3):
                 totals[tag][i] += share * direction[i]
-        counts["frame loads (lumped to member ends)"] += 1
+        counts["point loads on frames (lumped to member ends)"] += 1
 
     for name in patterns:
         factor = f.patterns.get(name, {}).get("selfweight", 0.0) or 0.0

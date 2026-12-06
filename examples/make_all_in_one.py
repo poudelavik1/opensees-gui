@@ -6,7 +6,8 @@ Run it from the project folder:  python examples/make_all_in_one.py
 - Columns and beams drawn on the grid (the same functions as Draw columns / Draw beams)
 - Nonlinear fiber sections: RC columns on the ground storey, steel I beams on the
   first floor; elastic columns, beams and a steel brace above
-- Gravity loads, triangular lateral loads in X, and equipment mass on the roof
+- Gravity loads, triangular lateral loads in X, member (distributed) loads on the
+  upper floors and wind on ground-storey columns, and equipment mass on the roof
 - Analysis settings ready for every analysis type (static is selected; switch in
   Analysis > Analysis settings)
 
@@ -86,6 +87,16 @@ def build() -> Model:
         floor = [m.find_node(x, y, z) for x in xs for y in ys]
         for node in floor:
             m.add_load(node.tag, Fx=total[k] / len(floor))
+
+    # Member loads: floor load along the beams of Story2 and the roof (12 kN/m down),
+    # and wind on the ground-storey columns of grid line 1 (2 kN/m in Y)
+    for e in list(m.elements.values()):
+        zi, zj = m.nodes[e.node_i].z, m.nodes[e.node_j].z
+        if zi == zj and zi in levels[2:]:
+            m.add_member_load(e.tag, "Global Z", -12.0)
+        if zi != zj and max(zi, zj) == levels[1] and m.nodes[e.node_i].y == ys[0] \
+                and m.nodes[e.node_i].x == m.nodes[e.node_j].x:
+            m.add_member_load(e.tag, "Global Y", 2.0)
 
     # Equipment on the roof: extra mass (for modal, time history, response spectrum)
     m.find_node(xs[1], ys[0], levels[3]).mass = 5.0
