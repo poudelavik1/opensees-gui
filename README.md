@@ -6,7 +6,7 @@ turning them into ready-to-run [OpenSeesPy](https://openseespydoc.readthedocs.io
 **Draw → assign properties → see the Python code write itself → run → see the deformed shape.**
 
 > **Status: early development (v0.1).** 3D frames with elastic or nonlinear (fiber)
-> members, nodal loads, static and pushover analysis work today. There is a lot still to build, and
+> members, nodal loads, static, pushover and time-history analysis work today. There is a lot still to build, and
 > **everyone is welcome to contribute**: see [Contributing](#contributing).
 
 ## Why
@@ -44,6 +44,11 @@ nothing is hidden or locked in.
 - Run the analysis from the app (F5) and view the deformed shape
 - **Pushover analysis**: vertical loads first, then a control node is pushed sideways;
   the base shear against displacement curve is shown and can be saved as CSV
+- **Time-history analysis**: a ground acceleration record (plain text or PEER `.AT2`)
+  shakes the structure in X or Y with Rayleigh damping; displacement and base shear
+  against time are plotted, with the periods and peak values
+- Results verified against hand formulas, equilibrium and an independent time
+  integration (see [How the results are checked](#how-the-results-are-checked))
 
 **Viewing**
 - **Two views** side by side, as in structural analysis software: a plan view and a 3D view (Ctrl+2)
@@ -164,6 +169,38 @@ bending in beams and sway in Y in columns (as `Iz` does for elastic sections). T
 check the fiber members against `PL³/3EI` and the pushover plateau against the plastic
 moment `fy·Z/L`.
 
+### Time-history analysis
+
+1. Give the structure mass. By default each loaded node gets mass |Fz| / g from its
+   vertical loads; nodes can also have their own `mass` (Properties).
+2. **Analysis → Analysis settings → Time history**:
+   - **Ground motion**: a record file (numbers in a text file, or a PEER `.AT2` file),
+     or the built-in **Sample** record (synthetic, not a real earthquake: 20 s,
+     peak 0.3 g). The time step is read from the file or entered.
+   - **Scale factor** turns the record into model units (9.81 turns g into m/s²).
+   - Direction X or Y, damping (% of critical, applied to the first two modes as
+     Rayleigh damping), analysis time step and duration, and the response node.
+3. **Analysis → Run** (F5). The vertical loads act first, then the ground shakes
+   (Newmark average acceleration). A window shows the response node's displacement
+   (relative to the ground) and the base shear against time, the periods, and the
+   peaks; it can be saved as CSV. The 3D view shows the deformed shape at the peak.
+
+Members with fiber sections respond nonlinearly in time history too.
+
+### How the results are checked
+
+The test suite (`python -m pytest`) checks the analysis results with methods that do
+not depend on the app's own code:
+
+| Analysis | Check |
+|---|---|
+| Static, elastic | Cantilevers against PL³/3EI and PL/EA; a portal frame against P·h³/(24EI); all reactions balance all loads (forces and moments) |
+| Static, P-Delta | Moments balance in the deflected shape, as P-Delta requires |
+| Fiber members | Elastic range against PL³/3EI; steel pushover levels off at the plastic moment fy·Z/L; RC column reaches its bending capacity |
+| Pushover | Base shear equals the sum of the support reactions; gravity still carried |
+| Time history | Period against 2π√(m/k); sudden ground acceleration gives exactly 2× the static displacement (and 1.855× with 5% damping); the whole response to the sample record matches a separate single-degree-of-freedom Newmark solution step by step |
+| Imports | An `.e2k` model exported to a script and imported back gives identical results; a 2D script matches running it in OpenSees directly |
+
 ### Importing an OpenSeesPy script
 
 **File → Import OpenSeesPy script (.py)** reads the model an existing script builds:
@@ -227,14 +264,14 @@ Done so far:
 - [x] Undo / redo
 - [x] Draw beams and columns by clicking grid points
 - [x] Nonlinear fiber sections (steel I, RC rectangle) and pushover analysis
+- [x] Time-history analysis with ground motion records
 
 Next (good places to help):
 
-- [ ] Nodal masses and modal (eigen) analysis
+- [ ] Modal analysis results: mode shapes and participation
 - [ ] Distributed (element) loads and load combinations
 - [ ] Rigid diaphragms and end releases (also for the .e2k import)
 - [ ] More fiber shapes and materials (confined concrete, Concrete02, circular sections)
-- [ ] Time-history (dynamic) analysis
 - [ ] Results: force diagrams, reactions table, mode shapes
 - [ ] Shell elements for slabs and walls
 - [ ] Windows / Mac / Linux installers

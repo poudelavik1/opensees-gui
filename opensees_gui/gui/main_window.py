@@ -22,7 +22,7 @@ from ..core.drawing import beam_between, column_below
 from ..core.history import UndoHistory
 from ..core.model import FIBER_SHAPES, FiberSection, Model
 from ..runner import run_script
-from .analysis_dialogs import AnalysisSettingsDialog, PushoverDialog
+from .analysis_dialogs import AnalysisSettingsDialog, PushoverDialog, TimeHistoryDialog
 from .code_panel import CodePanel
 from .dialogs import (AddElementDialog, AddNodeDialog, FrameGeneratorDialog,
                       ImportPatternsDialog)
@@ -172,7 +172,7 @@ class MainWindow(QMainWindow):
 
         analysis_menu = self.menuBar().addMenu("&Analysis")
         self.act_settings = a("Analysis &settings...", self.edit_analysis_settings,
-                              tip="Static or pushover (nonlinear) analysis")
+                              tip="Static, pushover or time-history analysis")
         self.act_run = a("&Run analysis", self.run_analysis, "F5")
         analysis_menu.addAction(self.act_settings)
         analysis_menu.addAction(self.act_run)
@@ -852,6 +852,8 @@ class MainWindow(QMainWindow):
         self.viewport.draw(self.model, self.selected_items(), self.results)
 
     def _grid_mode_changed(self, _index):
+        if self.grid_combo.currentData() is None:   # nothing chosen: keep the current grid
+            return
         self.viewport.grid_mode = self.grid_combo.currentData()
         if not self.act_grid.isChecked():
             self.act_grid.setChecked(True)  # picking a grid turns the grid on
@@ -926,10 +928,15 @@ class MainWindow(QMainWindow):
             self.model.analysis = dlg.settings()
             self.model_changed(keep_selection=True)
             a = self.model.analysis
-            self._print(f"Analysis: {a.kind}" + (
-                f", push in {a.direction} to {a.target_displacement:g} in "
-                f"{a.pushover_steps} steps" if a.kind == "Pushover" else
-                f", {a.load_steps} load step(s)"))
+            if a.kind == "Pushover":
+                detail = (f", push in {a.direction} to {a.target_displacement:g} in "
+                          f"{a.pushover_steps} steps")
+            elif a.kind == "Time history":
+                detail = (f", {a.record_file or 'sample record'} in {a.direction}, "
+                          f"{a.damping * 100:g}% damping")
+            else:
+                detail = f", {a.load_steps} load step(s)"
+            self._print(f"Analysis: {a.kind}{detail}")
 
     def add_element(self):
         if len(self.model.nodes) < 2:
@@ -1106,17 +1113,22 @@ class MainWindow(QMainWindow):
         if result.stderr:
             self._print(result.stderr.rstrip())
         pushover = (result.results or {}).get("pushover")
-        if result.ok or (pushover and pushover.get("steps_done")):
+        history = (result.results or {}).get("time_history")
+        partial = pushover or history
+        if result.ok or (partial and partial.get("steps_done")):
             self.results = result.results
             self.viewport.draw(self.model, self.selected_items(), self.results)
         if pushover:   # show the curve, also when the push stopped early
             self._pushover_window = PushoverDialog(pushover, self.model.units, self)
             self._pushover_window.show()
+        if history and history.get("steps_done"):
+            self._history_window = TimeHistoryDialog(history, self.model.units, self)
+            self._history_window.show()
         if not result.ok:
             QMessageBox.warning(self, "Run analysis",
                                 "The analysis did not finish. See the Output panel."
-                                + ("\nThe pushover curve shows the steps that did." if
-                                   pushover and pushover.get("steps_done") else ""))
+                                + ("\nThe plot shows the steps that did finish." if
+                                   partial and partial.get("steps_done") else ""))
 
     # ------------------------------------------------------------ files
     def _confirm_discard(self):

@@ -29,5 +29,8 @@ version = { attr = "opensees_gui.__version__" }
 [tool.setuptools.packages.find]
 include = ["opensees_gui*"]
 
+[tool.setuptools.package-data]
+opensees_gui = ["data/*.txt"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

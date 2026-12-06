@@ -72,6 +72,77 @@ def _fiber_section(w, s: FiberSection) -> None:
     w(f"ops.beamIntegration('Lobatto', {s.tag}, {s.tag}, 5)")
 
 
+def _time_history(w, model: Model) -> None:
+    """Gravity, then Rayleigh damping, then the ground motion with Newmark."""
+    a = model.analysis
+    gm, rec_dt = model.record()
+    dt = a.time_step or rec_dt
+    duration = a.duration or len(gm.values) * rec_dt
+    steps = max(int(round(duration / dt)), 1)
+    dof = 1 if a.direction == "X" else 2
+    node = control_node(model)
+    source = a.record_file or "sample record (synthetic, not a real earthquake)"
+    w("# 1. vertical loads, in 10 steps, then held constant")
+    w("ops.integrator('LoadControl', 0.1)")
+    w("ops.analysis('Static')")
+    w("ok = ops.analyze(10)")
+    w("ops.loadConst('-time', 0.0)")
+    w("ops.wipeAnalysis()")
+    w("")
+    w(f"# 2. Rayleigh damping: {a.damping:g} of critical in the first two modes")
+    w("try:")
+    w("    eigenvalues = ops.eigen(2)")
+    w("except Exception:")
+    w("    eigenvalues = ops.eigen('-fullGenLapack', 1)")
+    w("omega = [lam ** 0.5 for lam in eigenvalues if lam > 0]")
+    w("w1, w2 = omega[0], (omega[1] if len(omega) > 1 else omega[0])")
+    w(f"zeta = {_num(a.damping)}")
+    w("ops.rayleigh(zeta * 2 * w1 * w2 / (w1 + w2), 0.0, zeta * 2 / (w1 + w2), 0.0)")
+    w("periods = [2 * 3.141592653589793 / x for x in omega]")
+    w("")
+    w(f"# 3. ground acceleration in {a.direction}: {source}")
+    w(f"#    {len(gm.values)} points at dt = {_num(rec_dt)} s, times {_num(a.record_scale)}")
+    w("accel = [")
+    for i in range(0, len(gm.values), 8):
+        w("    " + ", ".join(_num(v) for v in gm.values[i:i + 8]) + ",")
+    w("]")
+    w(f"ops.timeSeries('Path', 3, '-dt', {_num(rec_dt)}, '-values', *accel, "
+      f"'-factor', {_num(a.record_scale)})")
+    w(f"ops.pattern('UniformExcitation', 3, {dof}, '-accel', 3)")
+    w("ops.constraints('Transformation')")
+    w("ops.numberer('RCM')")
+    w("ops.system('BandGeneral')")
+    w("ops.test('NormDispIncr', 1.0e-8, 50)")
+    w("ops.algorithm('Newton')")
+    w("ops.integrator('Newmark', 0.5, 0.25)")
+    w("ops.analysis('Transient')")
+    w(f"control, dof, steps, dt = {node}, {dof}, {steps}, {_num(dt)}")
+    w("history = {'node': control, 'direction': '" + a.direction + "', 'periods': periods,")
+    w("           'time': [0.0], 'displacement': [0.0], 'base_shear': [0.0],")
+    w("           'steps': steps, 'steps_done': 0, 'peak_displacement': 0.0,")
+    w("           'peak_time': 0.0, 'peak_shape': None}")
+    w("for step in range(steps if ok == 0 else 0):")
+    w("    ok = ops.analyze(1, dt)")
+    w("    if ok != 0:  # try again in smaller steps with a more robust algorithm")
+    w("        ops.algorithm('ModifiedNewton', '-initial')")
+    w("        ok = ops.analyze(4, dt / 4)")
+    w("        ops.algorithm('Newton')")
+    w("    if ok != 0:")
+    w("        print('Time history stopped at t =', round(ops.getTime(), 4))")
+    w("        break")
+    w("    ops.reactions()")
+    w("    u = ops.nodeDisp(control, dof)")
+    w("    history['time'].append(ops.getTime())")
+    w("    history['displacement'].append(u)")
+    w("    history['base_shear'].append(-sum(ops.nodeReaction(t, dof)")
+    w("                                      for t in ops.getFixedNodes()))")
+    w("    history['steps_done'] = step + 1")
+    w("    if abs(u) > abs(history['peak_displacement']):")
+    w("        history['peak_displacement'], history['peak_time'] = u, ops.getTime()")
+    w("        history['peak_shape'] = {str(t): ops.nodeDisp(t) for t in ops.getNodeTags()}")
+    w("pushover = None")
+
+
 def _element_is_valid(model: Model, e: Element) -> bool:
     return (e.node_i in model.nodes and e.node_j in model.nodes
             and e.section in model.sections and e.transf in TRANSF_TYPES
@@ -121,6 +192,16 @@ def generate_script(model: Model, strict: bool = True) -> str:
         if n.is_supported:
             w(f"ops.fix({n.tag}, {', '.join(str(int(f)) for f in n.fixity)})")
 
+    a = model.analysis
+    history = a.kind == "Time history"
+    if history:
+        w("")
+        w("# --------------------------------------------------------------- masses")
+        w("# mass(node, mX, mY, mZ, 0, 0, 0)" + ("   own mass + |Fz| / g of its loads"
+                                                if a.masses_from_loads else ""))
+        for tag, m in sorted(model.node_masses().items()):
+            w(f"ops.mass({tag}, {_num(m)}, {_num(m)}, {_num(m)}, 0.0, 0.0, 0.0)")
+
     # One geomTransf per unique (type, orientation) pair.
     transf_tags: Dict[Tuple[str, Vec], int] = {}
     element_transf: Dict[int, int] = {}
@@ -166,7 +247,6 @@ def generate_script(model: Model, strict: bool = True) -> str:
               f"{element_transf[e.tag]})")
 
     loads = [l for l in sorted(model.loads.values(), key=lambda l: l.tag) if l.node in model.nodes]
-    a = model.analysis
     w("")
     w("# ---------------------------------------------------------------- loads")
     w("ops.timeSeries('Linear', 1)")
@@ -176,9 +256,12 @@ def generate_script(model: Model, strict: bool = True) -> str:
     if pushover:
         w("# Pushover: this pattern holds the vertical loads (and moments) only;")
         w("# the horizontal loads give the shape of the push below.")
+    if history:
+        w("# Time history: the vertical loads (and moments) act during the shaking;")
+        w("# horizontal loads are left out, the ground motion moves the structure.")
     for l in loads:
         values = list(l.values)
-        if pushover:
+        if pushover or history:
             values[0] = values[1] = 0.0
             if not any(values):
                 continue
@@ -192,12 +275,15 @@ def generate_script(model: Model, strict: bool = True) -> str:
     w("ops.system('BandGeneral')")
     w("ops.test('NormDispIncr', 1.0e-8, 50)")
     w("ops.algorithm('Newton')")
-    if not pushover:
+    if history:
+        _time_history(w, model)
+    elif not pushover:
         steps = max(int(a.load_steps), 1)
         w(f"ops.integrator('LoadControl', {_num(1.0 / steps)})")
         w("ops.analysis('Static')")
         w(f"ok = ops.analyze({steps})")
         w("pushover = None")
+        w("history = None")
     else:
         dof = 1 if a.direction == "X" else 2
         node = control_node(model)
@@ -244,15 +330,19 @@ def generate_script(model: Model, strict: bool = True) -> str:
         w("    pushover['base_shear'].append(-sum(ops.nodeReaction(t, dof)")
         w("                                       for t in ops.getFixedNodes()))")
         w("    pushover['steps_done'] = step + 1")
+        w("history = None")
 
     w("")
     w("# -------------------------------------------------------------- results")
     w("ops.reactions()")
     w("results = {")
     w("    'ok': ok == 0,")
-    w("    'displacements': {str(t): ops.nodeDisp(t) for t in ops.getNodeTags()},")
+    w("    # time history: the deformed shape at the largest response")
+    w("    'displacements': (history or {}).get('peak_shape') or")
+    w("                     {str(t): ops.nodeDisp(t) for t in ops.getNodeTags()},")
     w("    'reactions': {str(t): ops.nodeReaction(t) for t in ops.getFixedNodes()},")
     w("    'pushover': pushover,")
+    w("    'time_history': history,")
     w("}")
     w("out = Path(__file__).with_name(Path(__file__).stem + '_results.json')")
     w("out.write_text(json.dumps(results, indent=2))")
@@ -262,6 +352,11 @@ def generate_script(model: Model, strict: bool = True) -> str:
     w("print('Analysis', 'succeeded' if ok == 0 else 'FAILED')")
     w("print('Largest translation at node', max_node, ':',")
     w("      [round(u, 6) for u in results['displacements'][max_node][:3]])")
+    w("if history:")
+    w("    print('Time history: periods', [round(T, 4) for T in history['periods']],")
+    w("          's | peak displacement', round(history['peak_displacement'], 6),")
+    w("          'at t =', round(history['peak_time'], 3), 's |',")
+    w("          history['steps_done'], 'of', history['steps'], 'steps')")
     w("if pushover:")
     w("    print('Pushover: largest base shear', round(max(pushover['base_shear'], key=abs), 3),")
     w("          'at', pushover['steps_done'], 'of', pushover['steps'], 'steps')")

@@ -16,7 +16,7 @@ from .grid import GridSystem
 DOF_LABELS = ("Ux", "Uy", "Uz", "Rx", "Ry", "Rz")
 TRANSF_TYPES = ("Linear", "PDelta", "Corotational")
 FIBER_SHAPES = ("Steel I", "RC rectangle")
-ANALYSIS_TYPES = ("Static", "Pushover")
+ANALYSIS_TYPES = ("Static", "Pushover", "Time history")
 
 
 @dataclass
@@ -27,6 +27,7 @@ class Node:
     z: float = 0.0
     # 1 = restrained, 0 = free, in the order of DOF_LABELS
     fixity: Tuple[int, int, int, int, int, int] = (0, 0, 0, 0, 0, 0)
+    mass: float = 0.0  # translational mass (kN s2/m = tonnes), for time history
 
     @property
     def coords(self) -> Tuple[float, float, float]:
@@ -135,7 +136,10 @@ class AnalysisSettings:
     """Static: all loads in load_steps steps (Newton), which also follows nonlinear
     members. Pushover: the vertical loads first, then the control node is pushed
     sideways to target_displacement in pushover_steps steps, in proportion to the
-    horizontal loads (or at the control node alone if there are none)."""
+    horizontal loads (or at the control node alone if there are none).
+    Time history: the vertical loads first, then a ground acceleration record in X
+    or Y (Newmark, Rayleigh damping); control_node is the node whose response is
+    plotted."""
 
     kind: str = "Static"
     load_steps: int = 1
@@ -143,6 +147,14 @@ class AnalysisSettings:
     direction: str = "X"
     target_displacement: float = 0.1
     pushover_steps: int = 100
+    record_file: str = ""            # "" = the sample record that comes with the app
+    record_dt: float = 0.0           # 0 = from the file
+    record_scale: float = 9.81       # record units -> model accelerations (g -> m/s2)
+    damping: float = 0.05            # damping ratio of the first two modes
+    time_step: float = 0.0           # 0 = the record's time step
+    duration: float = 0.0            # 0 = the whole record
+    masses_from_loads: bool = True   # add mass |Fz| / gravity at each loaded node
+    gravity: float = 9.81
 
 
 def _coerce(cls, data: dict):
@@ -152,7 +164,9 @@ def _coerce(cls, data: dict):
         if f.name not in data:
             continue
         value = data[f.name]
-        if f.type is float:
+        if f.type is bool:
+            value = bool(value)
+        elif f.type is float:
             value = float(value)
         elif f.type is int:
             value = int(value)
@@ -296,6 +310,8 @@ class Model:
                 problems.append(f"Pushover control node {a.control_node} does not exist.")
             if a.target_displacement == 0 or a.pushover_steps < 1:
                 problems.append("Pushover needs a target displacement and at least 1 step.")
+        if a.kind == "Time history":
+            problems.extend(self._time_history_problems())
         connected = {n for e in self.elements.values() for n in (e.node_i, e.node_j)}
         for tag in self.nodes:
             if tag not in connected:
@@ -304,6 +320,46 @@ class Model:
             if l.node not in self.nodes:
                 problems.append(f"Load {l.tag} refers to missing node {l.node}.")
         return problems
+
+    def node_masses(self) -> Dict[int, float]:
+        """Mass at each node: its own mass, plus |Fz| / gravity of its loads when
+        analysis.masses_from_loads is on. Only nodes with mass are listed."""
+        masses = {t: n.mass for t, n in self.nodes.items() if n.mass > 0}
+        a = self.analysis
+        if a.masses_from_loads and a.gravity > 0:
+            for load in self.loads.values():
+                if load.node in self.nodes and load.Fz:
+                    masses[load.node] = masses.get(load.node, 0.0) + abs(load.Fz) / a.gravity
+        return masses
+
+    def record(self):
+        """The ground motion record and its time step, or raise ValueError."""
+        from .ground_motion import SAMPLE_RECORD, read_record
+        path = self.analysis.record_file or SAMPLE_RECORD
+        try:
+            gm = read_record(path)
+        except OSError:
+            raise ValueError(f"Ground motion file not found: {path}")
+        dt = self.analysis.record_dt or gm.dt
+        if not dt or dt <= 0:
+            raise ValueError("The ground motion record needs a time step (dt).")
+        return gm, dt
+
+    def _time_history_problems(self) -> List[str]:
+        out = []
+        a = self.analysis
+        try:
+            self.record()
+        except ValueError as exc:
+            out.append(str(exc))
+        if not self.node_masses():
+            out.append("Time history needs mass: give nodes a mass, or loads with Fz "
+                       "and 'masses from loads' on.")
+        if a.direction not in ("X", "Y"):
+            out.append("Time history direction must be X or Y.")
+        if not 0 <= a.damping < 1:
+            out.append("Damping ratio must be between 0 and 1.")
+        return out
 
     def bounds_size(self) -> float:
         """Rough size of the model, used to scale symbols and deformations."""
