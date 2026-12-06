@@ -84,9 +84,10 @@ class ModeShapeViewer(QWidget):
         self.status = QLabel()
         self.status.setWordWrap(True)
 
-        self.play = QPushButton("Pause")
+        self.play = QPushButton("⏸ Pause")
         self.play.setCheckable(True)
-        self.play.toggled.connect(lambda paused: self.play.setText("Play" if paused else "Pause"))
+        self.play.toggled.connect(lambda paused: self.play.setText("▶ Play" if paused
+                                                                   else "⏸ Pause"))
         self.play.toggled.connect(lambda _p: self._update_sound())
         prev_btn, next_btn = QPushButton("◀ Mode"), QPushButton("Mode ▶")
         prev_btn.clicked.connect(lambda: self.step_mode(-1))
@@ -300,6 +301,8 @@ class ModeShapeViewer(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
+        if not self.timer.isActive():   # closing stops the animation; reopening restarts it
+            self.timer.start()
         self._update_sound()
 
     def _tick(self):
