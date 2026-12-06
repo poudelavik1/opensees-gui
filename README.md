@@ -52,7 +52,7 @@ nothing is hidden or locked in.
 - **Modal analysis**: periods, mode shapes (shown and animated in the 3D view) and the
   share of the mass each mode moves in X, Y, Z and in twisting about Z
 - **Live mode shape viewer**: animated mode shapes in their own window, re-analysed in
-  the background every time you change the model
+  the background every time you change the model, with an optional soothing sound
 - **Response spectrum analysis**: a design spectrum (SDS, SD1, TL) or a spectrum file;
   modal responses combined by CQC or SRSS; base shear and displacements
 - **Member force diagrams** (N, Vy, Vz, T, My, Mz) drawn on the 3D model, and **storey
@@ -249,6 +249,11 @@ mass); asking for more gives those, with a note in the script.
 window with the modes listed (period and main direction) and the chosen mode animated
 in its own 3D view. Controls: Play / Pause, previous / next mode, amplitude, speed,
 the undeformed shape, and the number of modes.
+
+**Soothing sound** (off by default, with a volume slider) plays a soft tone while the
+mode swings: each mode has its own note from a pentatonic scale (mode 1 lowest, so
+stepping through the modes plays a gentle melody), sounded as a chord that swells with
+the swing. It stops when you pause, hide or close the viewer.
 
 With **Live** on, every change to the model (a section, a member, a mass, undo...)
 starts a new modal analysis in the background half a second after you stop editing;

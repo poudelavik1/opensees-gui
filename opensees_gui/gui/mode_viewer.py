@@ -1,4 +1,5 @@
-"""Live mode shape viewer: its own window with an animated 3D view of the mode shapes.
+"""Live mode shape viewer: its own window with an animated 3D view of the mode shapes,
+with an optional soothing tone (each mode its own note) while it plays.
 
 The modal analysis runs in a background thread on a copy of the model. With "Live"
 on, every change to the model (after a short pause) starts a new run, and the
@@ -12,7 +13,8 @@ from pathlib import Path
 import numpy as np
 import pyvista as pv
 from pyvistaqt import QtInteractor
-from PySide6.QtCore import QThread, QTimer, Qt, Signal
+from PySide6.QtCore import QThread, QTimer, Qt, QUrl, Signal
+from PySide6.QtMultimedia import QMediaDevices, QSoundEffect
 from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                                QPushButton, QSlider, QSpinBox, QSplitter, QVBoxLayout,
                                QWidget)
@@ -20,6 +22,7 @@ from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QLabel, QListWidget, QLis
 from ..codegen import generate_script
 from ..core.model import Model
 from ..runner import run_script
+from .sound import mode_note, swing_rate, write_tone
 
 MODE_COLOR = "#e4572e"
 FRAME_COLOR = "#9aa5b1"
@@ -84,6 +87,7 @@ class ModeShapeViewer(QWidget):
         self.play = QPushButton("Pause")
         self.play.setCheckable(True)
         self.play.toggled.connect(lambda paused: self.play.setText("Play" if paused else "Pause"))
+        self.play.toggled.connect(lambda _p: self._update_sound())
         prev_btn, next_btn = QPushButton("◀ Mode"), QPushButton("Mode ▶")
         prev_btn.clicked.connect(lambda: self.step_mode(-1))
         next_btn.clicked.connect(lambda: self.step_mode(1))
@@ -94,6 +98,22 @@ class ModeShapeViewer(QWidget):
         self.speed = QSlider(Qt.Horizontal)
         self.speed.setRange(1, 20)
         self.speed.setValue(6)
+        self.speed.valueChanged.connect(lambda _v: self._update_sound())
+        # soothing sound: off until asked for
+        self.sound_box = QCheckBox("Soothing sound")
+        self.sound_box.setToolTip("A soft tone while the mode plays: each mode its own note, "
+                                  "swelling with the swing")
+        self.sound_box.toggled.connect(lambda _v: self._update_sound())
+        self.volume = QSlider(Qt.Horizontal)
+        self.volume.setRange(0, 100)
+        self.volume.setValue(40)
+        self.volume.setMaximumWidth(110)
+        self.volume.valueChanged.connect(lambda v: self._effect.setVolume(v / 100))
+        self._effect = QSoundEffect(self)
+        self._effect.setLoopCount(QSoundEffect.Loop.Infinite.value)   # loop until stopped
+        self._effect.setVolume(0.4)
+        self._sound_dir = tempfile.TemporaryDirectory(prefix="opensees_gui_sound_")
+        self._sound_key = None
         self.undeformed = QCheckBox("Undeformed shape")
         self.undeformed.setChecked(True)
         self.undeformed.toggled.connect(lambda _v: self.show_mode(self.mode))
@@ -112,6 +132,9 @@ class ModeShapeViewer(QWidget):
                   QLabel("Speed"), self.speed, self.undeformed):
             controls.addWidget(w)
         controls2 = QHBoxLayout()
+        controls2.addWidget(self.sound_box)
+        controls2.addWidget(QLabel("Volume"))
+        controls2.addWidget(self.volume)
         controls2.addWidget(self.live)
         controls2.addWidget(self.n_modes)
         controls2.addWidget(self.status, 1)
@@ -244,6 +267,40 @@ class ModeShapeViewer(QWidget):
         lo, hi = lo - pad, hi + pad
         p.reset_camera(bounds=[lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]])
         p.render()
+        self._update_sound()
+
+    # -------------------------------------------------------------- sound
+    def sound_wanted(self):
+        return (self.sound_box.isChecked() and self.modal is not None and self.isVisible()
+                and not self.play.isChecked())
+
+    def _update_sound(self):
+        """Play this mode's note while the animation plays; stop otherwise."""
+        if not self.sound_wanted():
+            self._effect.stop()
+            return
+        if not QMediaDevices.audioOutputs():
+            self.status.setText("No sound output found on this computer.")
+            return
+        number = self.modal["modes"][self.mode]["mode"]
+        key = (number, self.speed.value())
+        if key != self._sound_key:
+            path = Path(self._sound_dir.name) / f"mode{number}_speed{key[1]}.wav"
+            if not path.exists():
+                write_tone(path, mode_note(number), swing_rate(key[1]))
+            self._effect.stop()
+            self._effect.setSource(QUrl.fromLocalFile(str(path)))
+            self._sound_key = key
+        if not self._effect.isPlaying():
+            self._effect.play()
+
+    def hideEvent(self, event):
+        self._effect.stop()
+        super().hideEvent(event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._update_sound()
 
     def _tick(self):
         if self._mesh is None or self.play.isChecked() or not self.isVisible():
@@ -254,4 +311,5 @@ class ModeShapeViewer(QWidget):
 
     def closeEvent(self, event):
         self.timer.stop()
+        self._effect.stop()
         super().closeEvent(event)
