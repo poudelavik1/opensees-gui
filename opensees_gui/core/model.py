@@ -16,7 +16,8 @@ from .grid import GridSystem
 DOF_LABELS = ("Ux", "Uy", "Uz", "Rx", "Ry", "Rz")
 TRANSF_TYPES = ("Linear", "PDelta", "Corotational")
 FIBER_SHAPES = ("Steel I", "RC rectangle")
-ANALYSIS_TYPES = ("Static", "Pushover", "Time history", "Modal")
+ANALYSIS_TYPES = ("Static", "Pushover", "Time history", "Modal", "Response spectrum")
+COMBINATIONS = ("CQC", "SRSS")
 
 
 @dataclass
@@ -156,6 +157,12 @@ class AnalysisSettings:
     masses_from_loads: bool = True   # add mass |Fz| / gravity at each loaded node
     gravity: float = 9.81
     n_modes: int = 6                 # modal analysis: number of modes
+    spectrum_file: str = ""          # response spectrum: "" = the design spectrum below
+    sds: float = 1.0                 # design spectrum plateau (g)
+    sd1: float = 0.6                 # design spectrum at T = 1 s (g)
+    tl: float = 8.0                  # long period (s)
+    spectrum_scale: float = 9.81     # spectrum units -> model accelerations (g -> m/s2)
+    combination: str = "CQC"         # how the modal responses are combined
 
 
 def _coerce(cls, data: dict):
@@ -313,6 +320,8 @@ class Model:
                 problems.append("Pushover needs a target displacement and at least 1 step.")
         if a.kind == "Time history":
             problems.extend(self._time_history_problems())
+        if a.kind == "Response spectrum":
+            problems.extend(self._spectrum_problems())
         if a.kind == "Modal":
             if not self.node_masses():
                 problems.append("Modal analysis needs mass: give nodes a mass, or loads "
@@ -351,6 +360,37 @@ class Model:
         if not dt or dt <= 0:
             raise ValueError("The ground motion record needs a time step (dt).")
         return gm, dt
+
+    def spectrum_table(self):
+        """The (period, Sa) table of a spectrum file, or None for the design spectrum."""
+        from .spectrum import read_spectrum
+        if not self.analysis.spectrum_file:
+            return None
+        try:
+            return read_spectrum(self.analysis.spectrum_file)
+        except OSError:
+            raise ValueError(f"Spectrum file not found: {self.analysis.spectrum_file}")
+
+    def _spectrum_problems(self) -> List[str]:
+        a = self.analysis
+        out = []
+        try:
+            table = self.spectrum_table()
+        except ValueError as exc:
+            out.append(str(exc))
+            table = []
+        if table is None and not (a.sds > 0 and a.sd1 > 0 and a.tl > 0):
+            out.append("The design spectrum needs SDS, SD1 and TL above zero.")
+        if not self.node_masses():
+            out.append("Response spectrum analysis needs mass: give nodes a mass, or loads "
+                       "with Fz and 'masses from loads' on.")
+        if a.direction not in ("X", "Y"):
+            out.append("Response spectrum direction must be X or Y.")
+        if a.combination not in COMBINATIONS:
+            out.append(f"Unknown modal combination '{a.combination}'.")
+        if a.n_modes < 1:
+            out.append("Response spectrum analysis needs at least 1 mode.")
+        return out
 
     def _time_history_problems(self) -> List[str]:
         out = []

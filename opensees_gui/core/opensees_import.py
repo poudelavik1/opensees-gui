@@ -51,7 +51,7 @@ NODES, ELES = [], []
 def _command(name):
     def call(*args, **kwargs):
         calls.append([name, [_plain(a) for a in args]])
-        if name == "analyze":
+        if name in ("analyze", "eigen"):   # the model is complete by now
             raise _Stop()
         if name == "node" and args:
             NODES.append(args[0])
@@ -234,7 +234,8 @@ def build_model_from_calls(calls) -> Tuple[Model, List[str]]:
         elif name == "element" and len(args) >= 4:
             etype = str(args[0])
             if etype.lower() not in ("elasticbeamcolumn", "elasticbeam"):
-                skipped[f"'{etype}' elements"] += 1
+                skipped[f"'{etype}' elements (only elastic members are imported; "
+                        "fiber / nonlinear members are not yet)"] += 1
                 continue
             tag, i, j = int(args[1]), int(args[2]), int(args[3])
             n = _numbers(args[4:])
@@ -367,5 +368,6 @@ def import_opensees_script(path, timeout: float = 60) -> Tuple[Model, List[str]]
         report.append(f"The script stopped with an error (model read up to that point): "
                       f"{recorded['error']}")
     if recorded.get("stopped_at_analyze"):
-        report.append("Stopped at the first analyze(): analysis commands were not run.")
+        report.append("Stopped at the first analyze() or eigen(): analysis commands "
+                      "were not run.")
     return model, report

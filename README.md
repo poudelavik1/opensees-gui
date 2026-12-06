@@ -6,7 +6,8 @@ turning them into ready-to-run [OpenSeesPy](https://openseespydoc.readthedocs.io
 **Draw → assign properties → see the Python code write itself → run → see the deformed shape.**
 
 > **Status: early development (v0.1).** 3D frames with elastic or nonlinear (fiber)
-> members, nodal loads, static, pushover, time-history and modal analysis work today. There is a lot still to build, and
+> members, nodal loads, static, pushover, time-history, modal and response spectrum
+> analysis work today. There is a lot still to build, and
 > **everyone is welcome to contribute**: see [Contributing](#contributing).
 
 ## Why
@@ -49,6 +50,8 @@ nothing is hidden or locked in.
   against time are plotted, with the periods and peak values
 - **Modal analysis**: periods, mode shapes (shown and animated in the 3D view) and the
   share of the mass each mode moves in X, Y, Z and in twisting about Z
+- **Response spectrum analysis**: a design spectrum (SDS, SD1, TL) or a spectrum file;
+  modal responses combined by CQC or SRSS; base shear and displacements
 - Results verified against hand formulas, equilibrium and an independent time
   integration (see [How the results are checked](#how-the-results-are-checked))
 
@@ -214,7 +217,27 @@ not depend on the app's own code:
 | Pushover | Base shear equals the sum of the support reactions; gravity still carried |
 | Time history | Period against 2π√(m/k); sudden ground acceleration gives exactly 2× the static displacement (and 1.855× with 5% damping); the whole response to the sample record matches a separate single-degree-of-freedom Newmark solution step by step |
 | Modal | Two-storey shear building against the hand formulas (periods, mass share ½ + 1/√5, golden-ratio mode shape); a two-mass cantilever against a separate numpy eigen solution; a 3D building against OpenSees' own `modalProperties`; all modes add up to 100% of the mass; mode shapes are mass-orthogonal; the first period agrees with Rayleigh's method from a static run |
+| Response spectrum | One mass: u = Sa/ω² and V = m·Sa; two masses against a separate numpy calculation with SRSS and CQC; every mode of a 3D building against OpenSees' own `responseSpectrumAnalysis`; a spectrum built from the sample record (by a separate solver) reproduces the time-history peak; doubling the spectrum doubles the results; a spectrum file equals the design spectrum it samples; X and Y pick up their own modes |
+| Every analysis type | Exported scripts run on their own with plain `python`, and read back with the OpenSeesPy importer |
 | Imports | An `.e2k` model exported to a script and imported back gives identical results; a 2D script matches running it in OpenSees directly |
+
+### Response spectrum analysis
+
+1. Give the structure mass (as for modal analysis).
+2. **Analysis → Analysis settings → Response spectrum**:
+   - **Spectrum**: the **Design** spectrum, set by SDS (plateau, g), SD1 (at 1 s, g) and
+     TL (long period, s): it rises from 0.4·SDS at T = 0 to SDS at T0 = 0.2·SD1/SDS,
+     stays at SDS up to Ts = SD1/SDS, then falls as SD1/T, and as SD1·TL/T² after TL.
+     Or **Browse** for a file of (period, Sa) pairs, interpolated linearly.
+   - **Scale factor** turns the spectrum into model units (9.81 turns g into m/s²);
+     divide it by a behaviour / response modification factor if you use one.
+   - Direction X or Y, **CQC** or **SRSS** combination, damping for CQC, number of modes,
+     and the node whose displacement is reported.
+3. **Analysis → Run** (F5). Each mode responds with its participation × shape ×
+   Sa(T)/ω²; the modes are combined. A window shows the spectrum with every mode marked
+   on it, a table per mode (period, Sa, mass share, base shear, displacement) and the
+   combined base shear and displacement; it can be saved as CSV. The 3D view shows the
+   combined displacements. Combined values have no sign.
 
 ### Importing an OpenSeesPy script
 
@@ -222,8 +245,8 @@ not depend on the app's own code:
 3D and 2D models, nodes, supports, `elasticBeamColumn` members, nodal loads and
 `-beamUniform` element loads (lumped to member ends). 2D models are placed in the X-Z
 plane. The script runs in a separate process with OpenSees replaced by a recorder and
-stops at the first `analyze()`; only import scripts you trust. Nonlinear elements,
-materials, masses and constraints are listed as not imported.
+stops at the first `analyze()` or `eigen()`; only import scripts you trust. Nonlinear
+(fiber) elements, materials, masses and constraints are listed as not imported.
 
 ### Viewing
 
@@ -281,10 +304,12 @@ Done so far:
 - [x] Nonlinear fiber sections (steel I, RC rectangle) and pushover analysis
 - [x] Time-history analysis with ground motion records
 - [x] Modal analysis: periods, animated mode shapes, modal participation
+- [x] Response spectrum analysis (design spectrum or file, CQC / SRSS)
 
 Next (good places to help):
 
-- [ ] Response spectrum analysis
+- [ ] Import fiber (nonlinear) members from OpenSeesPy scripts
+- [ ] Storey drifts and member force diagrams
 - [ ] Distributed (element) loads and load combinations
 - [ ] Rigid diaphragms and end releases (also for the .e2k import)
 - [ ] More fiber shapes and materials (confined concrete, Concrete02, circular sections)

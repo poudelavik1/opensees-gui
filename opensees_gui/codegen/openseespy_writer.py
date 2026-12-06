@@ -142,6 +142,7 @@ def _time_history(w, model: Model) -> None:
     w("        history['peak_shape'] = {str(t): ops.nodeDisp(t) for t in ops.getNodeTags()}")
     w("pushover = None")
     w("modal = None")
+    w("spectrum = None")
 
 
 def _modal(w, model: Model) -> None:
@@ -185,7 +186,75 @@ def _modal(w, model: Model) -> None:
     w("        'shape': {str(t): [c / biggest for c in u] for t, u in shape.items()},")
     w("    })")
     w("ok = 0")
-    w("pushover = history = None")
+    w("pushover = history = spectrum = None")
+
+
+def _response_spectrum(w, model: Model) -> None:
+    """Spectral responses of the modes found by _modal, combined by SRSS or CQC."""
+    a = model.analysis
+    table = model.spectrum_table()
+    dof = 0 if a.direction == "X" else 1
+    node = control_node(model)
+    w("")
+    w(f"# ---------------------------------------------- response spectrum in {a.direction}")
+    if table is None:
+        w(f"# design spectrum: SDS = {_num(a.sds)} g, SD1 = {_num(a.sd1)} g, TL = {_num(a.tl)} s")
+        w("def spectral_acceleration(T):")
+        w(f"    sds, sd1, tl = {_num(a.sds)}, {_num(a.sd1)}, {_num(a.tl)}")
+        w("    ts = sd1 / sds")
+        w("    t0 = 0.2 * ts")
+        w("    if T < t0:")
+        w("        return sds * (0.4 + 0.6 * T / t0)")
+        w("    if T <= ts:")
+        w("        return sds")
+        w("    if T <= tl:")
+        w("        return sd1 / T")
+        w("    return sd1 * tl / T ** 2")
+    else:
+        w(f"# spectrum from {a.spectrum_file}: (period, Sa), interpolated linearly")
+        w("table = [" + ", ".join(f"({_num(T)}, {_num(s)})" for T, s in table) + "]")
+        w("def spectral_acceleration(T):")
+        w("    if T <= table[0][0]:")
+        w("        return table[0][1]")
+        w("    for (t1, s1), (t2, s2) in zip(table, table[1:]):")
+        w("        if T <= t2:")
+        w("            return s1 + (s2 - s1) * (T - t1) / (t2 - t1)")
+        w("    return table[-1][1]")
+    w(f"scale, direction, control = {_num(a.spectrum_scale)}, {dof}, {node}")
+    w("# each mode: u = gamma * phi * Sa / omega^2, base shear = gamma * Sa * sum(m phi)")
+    w("modal_u, modal_shear, omegas = [], [], []")
+    w("for md in modal['modes']:")
+    w("    omega = 2 * 3.141592653589793 / md['period'] if md['period'] else 0.0")
+    w("    shape = md['shape']")
+    w("    mn = sum(m * sum(c * c for c in shape[str(t)]) for t, m in masses.items())")
+    w("    gamma = sum(m * shape[str(t)][direction] for t, m in masses.items()) / mn")
+    w("    sa = spectral_acceleration(md['period']) * scale")
+    w("    md['spectral_acceleration'] = sa")
+    w("    u = {t: [gamma * c * sa / omega ** 2 for c in v] for t, v in shape.items()} if omega else {}")
+    w("    md['base_shear'] = gamma * sa * sum(m * shape[str(t)][direction] for t, m in masses.items())")
+    w("    md['node_displacement'] = u[str(control)][direction] if u else 0.0")
+    w("    modal_u.append(u)")
+    w("    modal_shear.append(md['base_shear'])")
+    w("    omegas.append(omega)")
+    w(f"zeta, combination = {_num(a.damping)}, '{a.combination}'")
+    w("def correlation(i, j):")
+    w("    if combination == 'SRSS':")
+    w("        return 1.0 if i == j else 0.0")
+    w("    r = omegas[j] / omegas[i]   # CQC, equal damping (Der Kiureghian)")
+    w("    return (8 * zeta ** 2 * (1 + r) * r ** 1.5")
+    w("            / ((1 - r ** 2) ** 2 + 4 * zeta ** 2 * r * (1 + r) ** 2))")
+    w("used = [i for i, w_ in enumerate(omegas) if w_ > 0]")
+    w("def combine(values):")
+    w("    return max(sum(correlation(i, j) * values[i] * values[j]")
+    w("                   for i in used for j in used), 0.0) ** 0.5")
+    w("spectrum = {'direction': '" + a.direction + "', 'combination': combination,")
+    w("            'node': control, 'scale': scale,")
+    w("            'base_shear': combine(modal_shear),")
+    w("            'displacements': {t: [combine([u[t][k] if u else 0.0 for u in modal_u])")
+    w("                                  for k in range(3)] + [0.0, 0.0, 0.0]")
+    w("                              for t in modal_u[used[0]]} if used else {},")
+    w("            'curve': [(T / 20, spectral_acceleration(T / 20) * scale) for T in range(0, 81)]}")
+    w("spectrum['node_displacement'] = spectrum['displacements'][str(control)][direction] if used else 0.0")
 
 
 def _element_is_valid(model: Model, e: Element) -> bool:
@@ -239,7 +308,7 @@ def generate_script(model: Model, strict: bool = True) -> str:
 
     a = model.analysis
     history = a.kind == "Time history"
-    modal = a.kind == "Modal"
+    modal = a.kind in ("Modal", "Response spectrum")
     if history or modal:
         w("")
         w("# --------------------------------------------------------------- masses")
@@ -325,6 +394,8 @@ def generate_script(model: Model, strict: bool = True) -> str:
         _time_history(w, model)
     elif modal:
         _modal(w, model)
+        if a.kind == "Response spectrum":
+            _response_spectrum(w, model)
     elif not pushover:
         steps = max(int(a.load_steps), 1)
         w(f"ops.integrator('LoadControl', {_num(1.0 / steps)})")
@@ -333,6 +404,7 @@ def generate_script(model: Model, strict: bool = True) -> str:
         w("pushover = None")
         w("history = None")
         w("modal = None")
+        w("spectrum = None")
     else:
         dof = 1 if a.direction == "X" else 2
         node = control_node(model)
@@ -361,16 +433,31 @@ def generate_script(model: Model, strict: bool = True) -> str:
             v[index] = 1.0
             w(f"ops.load({node}, {', '.join(_num(x) for x in v)})")
         w(f"control, dof, steps = {node}, {dof}, {steps}")
-        w(f"ops.integrator('DisplacementControl', control, dof, "
-          f"{_num(a.target_displacement / steps)})")
+        w(f"increment = {_num(a.target_displacement / steps)}")
+        w("ops.integrator('DisplacementControl', control, dof, increment)")
         w("pushover = {'node': control, 'direction': '" + a.direction + "', "
           "'displacement': [0.0], 'base_shear': [0.0], 'steps_done': 0, 'steps': steps}")
+        w("def hard_step():")
+        w("    \"\"\"A step that Newton could not solve: other algorithms, then 10 small steps.\"\"\"")
+        w("    ok = -1")
+        w("    for algorithm in (('ModifiedNewton', '-initial'), ('KrylovNewton',),")
+        w("                      ('NewtonLineSearch', 0.8)):")
+        w("        ops.algorithm(*algorithm)")
+        w("        ok = ops.analyze(1)")
+        w("        if ok == 0:")
+        w("            break")
+        w("    if ok != 0:")
+        w("        ops.integrator('DisplacementControl', control, dof, increment / 10)")
+        w("        ops.algorithm('KrylovNewton')")
+        w("        ok = ops.analyze(10)")
+        w("        ops.integrator('DisplacementControl', control, dof, increment)")
+        w("    ops.algorithm('Newton')")
+        w("    return ok")
+        w("")
         w("for step in range(steps if ok == 0 else 0):")
         w("    ok = ops.analyze(1)")
-        w("    if ok != 0:  # try again with a more robust algorithm")
-        w("        ops.algorithm('ModifiedNewton', '-initial')")
-        w("        ok = ops.analyze(1)")
-        w("        ops.algorithm('Newton')")
+        w("    if ok != 0:")
+        w("        ok = hard_step()")
         w("    if ok != 0:")
         w("        print('Pushover stopped at step', step + 1, 'of', steps)")
         w("        break")
@@ -381,6 +468,7 @@ def generate_script(model: Model, strict: bool = True) -> str:
         w("    pushover['steps_done'] = step + 1")
         w("history = None")
         w("modal = None")
+        w("spectrum = None")
 
     w("")
     w("# -------------------------------------------------------------- results")
@@ -389,6 +477,7 @@ def generate_script(model: Model, strict: bool = True) -> str:
     w("    'ok': ok == 0,")
     w("    # time history: the deformed shape at the largest response")
     w("    'displacements': (history or {}).get('peak_shape') or")
+    w("                     (spectrum or {}).get('displacements') or")
     w("                     ({t: u + [0.0, 0.0, 0.0] for t, u in modal['modes'][0]['shape'].items()}")
     w("                      if modal and modal['modes'] else None) or")
     w("                     {str(t): ops.nodeDisp(t) for t in ops.getNodeTags()},")
@@ -396,6 +485,7 @@ def generate_script(model: Model, strict: bool = True) -> str:
     w("    'pushover': pushover,")
     w("    'time_history': history,")
     w("    'modal': modal,")
+    w("    'spectrum': spectrum,")
     w("}")
     w("out = Path(__file__).with_name(Path(__file__).stem + '_results.json')")
     w("out.write_text(json.dumps(results, indent=2))")
@@ -405,6 +495,10 @@ def generate_script(model: Model, strict: bool = True) -> str:
     w("print('Analysis', 'succeeded' if ok == 0 else 'FAILED')")
     w("print('Largest translation at node', max_node, ':',")
     w("      [round(u, 6) for u in results['displacements'][max_node][:3]])")
+    w("if spectrum:")
+    w("    print(f\"Response spectrum ({spectrum['combination']}): base shear \"")
+    w("          f\"{spectrum['base_shear']:.4g}, displacement of node {spectrum['node']} \"")
+    w("          f\"{spectrum['node_displacement']:.4g}\")")
     w("if modal:")
     w("    for m in modal['modes']:")
     w("        print(f\"Mode {m['mode']}: T = {m['period']:.4f} s, mass X/Y/Z/RZ = \"")

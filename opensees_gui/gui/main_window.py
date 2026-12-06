@@ -23,7 +23,7 @@ from ..core.history import UndoHistory
 from ..core.model import FIBER_SHAPES, FiberSection, Model
 from ..runner import run_script
 from .analysis_dialogs import (AnalysisSettingsDialog, ModalDialog, PushoverDialog,
-                               TimeHistoryDialog)
+                               SpectrumDialog, TimeHistoryDialog)
 from .code_panel import CodePanel
 from .dialogs import (AddElementDialog, AddNodeDialog, FrameGeneratorDialog,
                       ImportPatternsDialog)
@@ -173,7 +173,8 @@ class MainWindow(QMainWindow):
 
         analysis_menu = self.menuBar().addMenu("&Analysis")
         self.act_settings = a("Analysis &settings...", self.edit_analysis_settings,
-                              tip="Static, pushover, time-history or modal analysis")
+                              tip="Static, pushover, time-history, modal or response "
+                                  "spectrum analysis")
         self.act_run = a("&Run analysis", self.run_analysis, "F5")
         analysis_menu.addAction(self.act_settings)
         analysis_menu.addAction(self.act_run)
@@ -934,6 +935,9 @@ class MainWindow(QMainWindow):
                           f"{a.pushover_steps} steps")
             elif a.kind == "Modal":
                 detail = f", {a.n_modes} modes"
+            elif a.kind == "Response spectrum":
+                detail = (f", {a.spectrum_file or 'design spectrum'} in {a.direction}, "
+                          f"{a.n_modes} modes, {a.combination}")
             elif a.kind == "Time history":
                 detail = (f", {a.record_file or 'sample record'} in {a.direction}, "
                           f"{a.damping * 100:g}% damping")
@@ -1128,7 +1132,14 @@ class MainWindow(QMainWindow):
             self._history_window = TimeHistoryDialog(history, self.model.units, self)
             self._history_window.show()
         modal = (result.results or {}).get("modal")
-        if result.ok and modal and modal.get("modes"):
+        spectrum = (result.results or {}).get("spectrum")
+        if result.ok and spectrum:
+            self.results["title"] = (f"Response spectrum in {spectrum['direction']} "
+                                     f"({spectrum['combination']}): combined displacements")
+            self.viewport.draw(self.model, self.selected_items(), self.results)
+            self._spectrum_window = SpectrumDialog(spectrum, modal, self.model.units, self)
+            self._spectrum_window.show()
+        elif result.ok and modal and modal.get("modes"):
             self._modal_window = ModalDialog(modal, self)
             self._modal_window.mode_selected.connect(self.show_mode)
             self._modal_window.animate.connect(self.viewport.set_animation)

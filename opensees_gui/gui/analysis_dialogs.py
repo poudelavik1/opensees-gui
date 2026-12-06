@@ -2,7 +2,7 @@
 
 import csv
 
-from PySide6.QtCharts import QChart, QChartView, QLineSeries, QValueAxis
+from PySide6.QtCharts import QChart, QChartView, QLineSeries, QScatterSeries, QValueAxis
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
@@ -12,7 +12,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QWidget)
 
 from ..core.ground_motion import SAMPLE_RECORD, read_record
-from ..core.model import ANALYSIS_TYPES, AnalysisSettings, Model
+from ..core.model import ANALYSIS_TYPES, COMBINATIONS, AnalysisSettings, Model
+from ..core.spectrum import read_spectrum
 from .widgets import NumberEdit
 
 
@@ -70,6 +71,7 @@ class AnalysisSettingsDialog(QDialog):
         self.pages.addWidget(push)
         self.pages.addWidget(self._history_page(model))
         self.pages.addWidget(self._modal_page(model))
+        self.pages.addWidget(self._spectrum_page(model))
         self.kind.currentIndexChanged.connect(self.pages.setCurrentIndex)
         self.pages.setCurrentIndex(self.kind.currentIndex())
 
@@ -175,19 +177,117 @@ class AnalysisSettingsDialog(QDialog):
         f.addRow(note)
         return page
 
+    def _spectrum_page(self, model):
+        a = model.analysis
+        page = QWidget()
+        f = QFormLayout(page)
+        self.spec_file = QLineEdit(a.spectrum_file)
+        self.spec_file.setPlaceholderText("Design spectrum (SDS, SD1, TL below)")
+        self.spec_file.textChanged.connect(self._describe_spectrum)
+        browse = QPushButton("Browse...")
+        browse.clicked.connect(self._browse_spectrum)
+        design = QPushButton("Design")
+        design.setToolTip("Use the design spectrum defined by SDS, SD1 and TL")
+        design.clicked.connect(lambda: self.spec_file.setText(""))
+        row = QHBoxLayout()
+        row.addWidget(self.spec_file, 1)
+        row.addWidget(browse)
+        row.addWidget(design)
+        f.addRow("Spectrum", row)
+        self.sds, self.sd1, self.tl = NumberEdit(a.sds), NumberEdit(a.sd1), NumberEdit(a.tl)
+        params = QHBoxLayout()
+        for label, edit in (("SDS (g)", self.sds), ("SD1 (g)", self.sd1), ("TL (s)", self.tl)):
+            params.addWidget(QLabel(label))
+            params.addWidget(edit)
+            edit.textEdited.connect(self._describe_spectrum)
+        f.addRow("Design spectrum", params)
+        self.spec_info = QLabel()
+        self.spec_info.setWordWrap(True)
+        f.addRow("", self.spec_info)
+        self.spec_scale = NumberEdit(a.spectrum_scale)
+        self.spec_scale.setToolTip("Multiplies the spectrum: 9.81 turns g into m/s2. "
+                                   "Divide by a behaviour / response modification factor here.")
+        f.addRow("Scale factor", self.spec_scale)
+        self.rs_direction = QComboBox()
+        self.rs_direction.addItems(["X", "Y"])
+        self.rs_direction.setCurrentText(a.direction)
+        f.addRow("Direction", self.rs_direction)
+        self.combination = QComboBox()
+        self.combination.addItems(COMBINATIONS)
+        self.combination.setCurrentText(a.combination)
+        f.addRow("Combine modes by", self.combination)
+        self.rs_damping = NumberEdit(a.damping * 100)
+        f.addRow("Damping for CQC (%)", self.rs_damping)
+        self.rs_modes = QSpinBox()
+        self.rs_modes.setRange(1, 1000)
+        self.rs_modes.setValue(a.n_modes)
+        f.addRow("Number of modes", self.rs_modes)
+        self.rs_node = QComboBox()
+        for i in range(self.node.count()):
+            self.rs_node.addItem(self.node.itemText(i), self.node.itemData(i))
+        self.rs_node.setCurrentIndex(max(self.rs_node.findData(a.control_node), 0))
+        f.addRow("Report displacement of", self.rs_node)
+        self.rs_masses = QCheckBox("Add mass |Fz| / g at each loaded node")
+        self.rs_masses.setChecked(a.masses_from_loads)
+        f.addRow("Masses", self.rs_masses)
+        note = QLabel("Each mode's response is its participation x shape x Sa(T) / w^2; the "
+                      "modes are then combined (CQC or SRSS). Combined values have no sign.")
+        note.setWordWrap(True)
+        f.addRow(note)
+        self._describe_spectrum()
+        return page
+
+    def _browse_spectrum(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Response spectrum", "",
+                                              "Spectra (*.txt *.csv *.dat);;All files (*)")
+        if path:
+            self.spec_file.setText(path)
+
+    def _describe_spectrum(self):
+        path = self.spec_file.text().strip()
+        if path:
+            try:
+                table = read_spectrum(path)
+            except Exception as exc:
+                self.spec_info.setText(f"<span style='color:#b91c1c'>{exc}</span>")
+                return
+            peak = max(s for _, s in table)
+            self.spec_info.setText(f"{len(table)} points, T = {table[0][0]:g} to "
+                                   f"{table[-1][0]:g} s, peak Sa {peak:.4g}")
+            return
+        try:
+            sds, sd1, tl = self.sds.value(), self.sd1.value(), self.tl.value()
+            ts = sd1 / sds
+            self.spec_info.setText(f"Plateau {sds:g} g from T0 = {0.2 * ts:.3g} s to Ts = "
+                                   f"{ts:.3g} s, then SD1 / T, and SD1 TL / T^2 after {tl:g} s.")
+        except (ZeroDivisionError, ValueError):
+            self.spec_info.setText("Enter SDS, SD1 and TL above zero.")
+
     def settings(self) -> AnalysisSettings:
         kind = self.kind.currentText()
         history = kind == "Time history"
+        spectrum = kind == "Response spectrum"
+        node = self.th_node if history else self.rs_node if spectrum else self.node
+        direction = (self.th_direction if history else self.rs_direction if spectrum
+                     else self.direction)
+        masses = {"Modal": self.modal_masses, "Response spectrum": self.rs_masses}.get(
+            kind, self.masses)
         return AnalysisSettings(
             kind=kind, load_steps=self.load_steps.value(),
-            control_node=(self.th_node if history else self.node).currentData(),
-            direction=(self.th_direction if history else self.direction).currentText(),
+            control_node=node.currentData(),
+            direction=direction.currentText(),
             target_displacement=self.target.value(), pushover_steps=self.steps.value(),
             record_file=self.record.text().strip(), record_dt=self.record_dt.value(),
-            record_scale=self.record_scale.value(), damping=self.damping.value() / 100,
+            record_scale=self.record_scale.value(),
+            damping=(self.rs_damping if spectrum else self.damping).value() / 100,
             time_step=self.time_step.value(), duration=self.duration.value(),
-            masses_from_loads=(self.modal_masses if kind == "Modal" else self.masses).isChecked(),
-            gravity=self.gravity.value(), n_modes=self.n_modes.value())
+            masses_from_loads=masses.isChecked(),
+            gravity=self.gravity.value(),
+            n_modes=(self.rs_modes if spectrum else self.n_modes).value(),
+            spectrum_file=self.spec_file.text().strip(), sds=self.sds.value(),
+            sd1=self.sd1.value(), tl=self.tl.value(),
+            spectrum_scale=self.spec_scale.value(),
+            combination=self.combination.currentText())
 
 
 class PushoverDialog(QDialog):
@@ -408,3 +508,108 @@ class ModalDialog(QDialog):
                 for m in self.data["modes"]:
                     out.writerow([m["mode"], m["period"], m["frequency"], *m["mass_ratio"],
                                   *m["cumulative_mass_ratio"]])
+
+
+class SpectrumDialog(QDialog):
+    """The spectrum with each mode marked on it, the modal table and the combined results."""
+
+    HEADERS = ["Mode", "Period (s)", "Sa", "Mass %", "Base shear", "Displacement"]
+
+    def __init__(self, spectrum: dict, modal: dict, units: str = "kN, m", parent=None):
+        super().__init__(parent)
+        self.spectrum, self.modal = spectrum, modal
+        force, length = [u.strip() for u in (units.split(",") + ["", ""])[:2]]
+        d, node = spectrum["direction"], spectrum["node"]
+        index = 0 if d == "X" else 1
+        self.setWindowTitle(f"Response spectrum in {d} ({spectrum['combination']})")
+
+        curve = QLineSeries()
+        curve.setPen(QPen(QColor("#1f6fb5"), 2.2))
+        for T, sa in spectrum["curve"]:
+            curve.append(T, sa)
+        marks = QScatterSeries()
+        marks.setColor(QColor("#e4572e"))
+        marks.setMarkerSize(9)
+        for md in modal["modes"]:
+            if md["period"] <= 4.0:
+                marks.append(md["period"], md["spectral_acceleration"])
+        chart = QChart()
+        chart.addSeries(curve)
+        chart.addSeries(marks)
+        chart.legend().hide()
+        chart.setTitle("Spectral acceleration used (orange: the modes)")
+        ax, ay = QValueAxis(), QValueAxis()
+        ax.setTitleText("Period T (s)")
+        ay.setTitleText("Sa (model units)")
+        ax.setRange(0, 4.0)
+        ay.setRange(0, 1.1 * max(sa for _, sa in spectrum["curve"]))
+        for axis in (ax, ay):
+            axis.setLabelFormat("%.3g")
+        chart.addAxis(ax, Qt.AlignBottom)
+        chart.addAxis(ay, Qt.AlignLeft)
+        for series in (curve, marks):
+            series.attachAxis(ax)
+            series.attachAxis(ay)
+        view = QChartView(chart)
+        view.setRenderHint(QPainter.Antialiasing)
+
+        modes = modal["modes"]
+        table = QTableWidget(len(modes), len(self.HEADERS))
+        table.setHorizontalHeaderLabels(self.HEADERS[:4] + [f"Base shear ({force})",
+                                                            f"Node {node} ({length})"])
+        table.verticalHeader().setVisible(False)
+        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        big_v = max((abs(md["base_shear"]) for md in modes), default=0.0) or 1.0
+        big_u = max((abs(md["node_displacement"]) for md in modes), default=0.0) or 1.0
+
+        def shown(value, scale):   # numerical noise (e.g. 1e-23) of modes not in this direction
+            return "0" if abs(value) < 1e-9 * scale else f"{value:.4g}"
+
+        for r, md in enumerate(modes):
+            values = [md["mode"], f"{md['period']:.4f}", f"{md['spectral_acceleration']:.4g}",
+                      f"{100 * md['mass_ratio'][index]:.1f}", shown(md['base_shear'], big_v),
+                      shown(md['node_displacement'], big_u)]
+            for c, v in enumerate(values):
+                item = QTableWidgetItem(str(v))
+                item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                table.setItem(r, c, item)
+        self.table = table
+
+        total = sum(md["mass_ratio"][index] for md in modes)
+        summary = QLabel(
+            f"<b>Combined ({spectrum['combination']}): base shear "
+            f"{spectrum['base_shear']:.4g} {force}, node {node} displacement "
+            f"{spectrum['node_displacement']:.4g} {length}.</b> The modes used move "
+            f"{100 * total:.0f}% of the mass in {d}. Combined values have no sign; the 3D "
+            "view shows the combined displacements.")
+        summary.setWordWrap(True)
+        save = QPushButton("Save as CSV...")
+        save.clicked.connect(self.save_csv)
+        close = QPushButton("Close")
+        close.clicked.connect(self.accept)
+        row = QHBoxLayout()
+        row.addWidget(summary, 1)
+        row.addWidget(save)
+        row.addWidget(close)
+        layout = QVBoxLayout(self)
+        layout.addWidget(view, 3)
+        layout.addWidget(table, 2)
+        layout.addLayout(row)
+        self.resize(860, 720)
+
+    def save_csv(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Save response spectrum results",
+                                              "response_spectrum.csv", "CSV (*.csv)")
+        if not path:
+            return
+        index = 0 if self.spectrum["direction"] == "X" else 1
+        with open(path, "w", newline="", encoding="utf-8") as f:
+            out = csv.writer(f)
+            out.writerow(["mode", "period", "Sa", "mass_ratio", "base_shear", "node_displacement"])
+            for md in self.modal["modes"]:
+                out.writerow([md["mode"], md["period"], md["spectral_acceleration"],
+                              md["mass_ratio"][index], md["base_shear"], md["node_displacement"]])
+            out.writerow([])
+            out.writerow(["combined (" + self.spectrum["combination"] + ")", "", "", "",
+                          self.spectrum["base_shear"], self.spectrum["node_displacement"]])
