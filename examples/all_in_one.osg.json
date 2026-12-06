@@ -1,0 +1,1146 @@
+{
+  "format": "opensees-gui",
+  "version": 1,
+  "units": "kN, m",
+  "nodes": [
+    {
+      "tag": 1,
+      "x": 0.0,
+      "y": 0.0,
+      "z": 4.0,
+      "fixity": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "mass": 0.0
+    },
+    {
+      "tag": 2,
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0,
+      "fixity": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "mass": 0.0
+    },
+    {
+      "tag": 3,
+      "x": 0.0,
+      "y": 5.0,
+      "z": 4.0,
+      "fixity": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "mass": 0.0
+    },
+    {
+      "tag": 4,
+      "x": 0.0,
+      "y": 5.0,
+      "z": 0.0,
+      "fixity": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "mass": 0.0
+    },
+    {
+      "tag": 5,
+      "x": 6.0,
+      "y": 0.0,
+      "z": 4.0,
+      "fixity": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "mass": 0.0
+    },
+    {
+      "tag": 6,
+      "x": 6.0,
+      "y": 0.0,
+      "z": 0.0,
+      "fixity": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "mass": 0.0
+    },
+    {
+      "tag": 7,
+      "x": 6.0,
+      "y": 5.0,
+      "z": 4.0,
+      "fixity": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "mass": 0.0
+    },
+    {
+      "tag": 8,
+      "x": 6.0,
+      "y": 5.0,
+      "z": 0.0,
+      "fixity": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "mass": 0.0
+    },
+    {
+      "tag": 9,
+      "x": 12.0,
+      "y": 0.0,
+      "z": 4.0,
+      "fixity": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "mass": 0.0
+    },
+    {
+      "tag": 10,
+      "x": 12.0,
+      "y": 0.0,
+      "z": 0.0,
+      "fixity": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "mass": 0.0
+    },
+    {
+      "tag": 11,
+      "x": 12.0,
+      "y": 5.0,
+      "z": 4.0,
+      "fixity": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "mass": 0.0
+    },
+    {
+      "tag": 12,
+      "x": 12.0,
+      "y": 5.0,
+      "z": 0.0,
+      "fixity": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "mass": 0.0
+    },
+    {
+      "tag": 13,
+      "x": 0.0,
+      "y": 0.0,
+      "z": 7.2,
+      "fixity": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "mass": 0.0
+    },
+    {
+      "tag": 14,
+      "x": 0.0,
+      "y": 5.0,
+      "z": 7.2,
+      "fixity": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "mass": 0.0
+    },
+    {
+      "tag": 15,
+      "x": 6.0,
+      "y": 0.0,
+      "z": 7.2,
+      "fixity": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "mass": 0.0
+    },
+    {
+      "tag": 16,
+      "x": 6.0,
+      "y": 5.0,
+      "z": 7.2,
+      "fixity": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "mass": 0.0
+    },
+    {
+      "tag": 17,
+      "x": 12.0,
+      "y": 0.0,
+      "z": 7.2,
+      "fixity": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "mass": 0.0
+    },
+    {
+      "tag": 18,
+      "x": 12.0,
+      "y": 5.0,
+      "z": 7.2,
+      "fixity": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "mass": 0.0
+    },
+    {
+      "tag": 19,
+      "x": 0.0,
+      "y": 0.0,
+      "z": 10.4,
+      "fixity": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "mass": 0.0
+    },
+    {
+      "tag": 20,
+      "x": 0.0,
+      "y": 5.0,
+      "z": 10.4,
+      "fixity": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "mass": 0.0
+    },
+    {
+      "tag": 21,
+      "x": 6.0,
+      "y": 0.0,
+      "z": 10.4,
+      "fixity": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "mass": 5.0
+    },
+    {
+      "tag": 22,
+      "x": 6.0,
+      "y": 5.0,
+      "z": 10.4,
+      "fixity": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "mass": 0.0
+    },
+    {
+      "tag": 23,
+      "x": 12.0,
+      "y": 0.0,
+      "z": 10.4,
+      "fixity": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "mass": 0.0
+    },
+    {
+      "tag": 24,
+      "x": 12.0,
+      "y": 5.0,
+      "z": 10.4,
+      "fixity": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "mass": 0.0
+    }
+  ],
+  "sections": [
+    {
+      "tag": 1,
+      "name": "RC column 450",
+      "shape": "RC rectangle",
+      "d": 0.45,
+      "b": 0.45,
+      "tf": 0.015,
+      "tw": 0.01,
+      "cover": 0.05,
+      "bars": 4,
+      "bar_area": 0.00049,
+      "E": 200000000.0,
+      "fy": 420000.0,
+      "hardening": 0.01,
+      "fc": 30000.0,
+      "G": 11000000.0,
+      "type": "fiber"
+    },
+    {
+      "tag": 2,
+      "name": "Steel beam I400",
+      "shape": "Steel I",
+      "d": 0.4,
+      "b": 0.2,
+      "tf": 0.015,
+      "tw": 0.01,
+      "cover": 0.04,
+      "bars": 3,
+      "bar_area": 0.000314,
+      "E": 200000000.0,
+      "fy": 345000.0,
+      "hardening": 0.01,
+      "fc": 30000.0,
+      "G": 77000000.0,
+      "type": "fiber"
+    },
+    {
+      "tag": 3,
+      "name": "Column 450 (cracked)",
+      "E": 27000000.0,
+      "G": 11250000.0,
+      "A": 0.2025,
+      "Iy": 0.0023920312499999996,
+      "Iz": 0.0023920312499999996,
+      "J": 0.0058
+    },
+    {
+      "tag": 4,
+      "name": "Beam 300x550 (cracked)",
+      "E": 27000000.0,
+      "G": 11250000.0,
+      "A": 0.165,
+      "Iy": 0.0004331249999999999,
+      "Iz": 0.0014557812500000005,
+      "J": 0.0029
+    },
+    {
+      "tag": 5,
+      "name": "Brace tube 150x8",
+      "E": 200000000.0,
+      "G": 77000000.0,
+      "A": 0.0045,
+      "Iy": 1.5e-05,
+      "Iz": 1.5e-05,
+      "J": 2.4e-05
+    }
+  ],
+  "elements": [
+    {
+      "tag": 1,
+      "node_i": 2,
+      "node_j": 1,
+      "section": 1,
+      "transf": "PDelta"
+    },
+    {
+      "tag": 2,
+      "node_i": 4,
+      "node_j": 3,
+      "section": 1,
+      "transf": "PDelta"
+    },
+    {
+      "tag": 3,
+      "node_i": 6,
+      "node_j": 5,
+      "section": 1,
+      "transf": "PDelta"
+    },
+    {
+      "tag": 4,
+      "node_i": 8,
+      "node_j": 7,
+      "section": 1,
+      "transf": "PDelta"
+    },
+    {
+      "tag": 5,
+      "node_i": 10,
+      "node_j": 9,
+      "section": 1,
+      "transf": "PDelta"
+    },
+    {
+      "tag": 6,
+      "node_i": 12,
+      "node_j": 11,
+      "section": 1,
+      "transf": "PDelta"
+    },
+    {
+      "tag": 7,
+      "node_i": 1,
+      "node_j": 13,
+      "section": 3,
+      "transf": "PDelta"
+    },
+    {
+      "tag": 8,
+      "node_i": 3,
+      "node_j": 14,
+      "section": 3,
+      "transf": "PDelta"
+    },
+    {
+      "tag": 9,
+      "node_i": 5,
+      "node_j": 15,
+      "section": 3,
+      "transf": "PDelta"
+    },
+    {
+      "tag": 10,
+      "node_i": 7,
+      "node_j": 16,
+      "section": 3,
+      "transf": "PDelta"
+    },
+    {
+      "tag": 11,
+      "node_i": 9,
+      "node_j": 17,
+      "section": 3,
+      "transf": "PDelta"
+    },
+    {
+      "tag": 12,
+      "node_i": 11,
+      "node_j": 18,
+      "section": 3,
+      "transf": "PDelta"
+    },
+    {
+      "tag": 13,
+      "node_i": 13,
+      "node_j": 19,
+      "section": 3,
+      "transf": "PDelta"
+    },
+    {
+      "tag": 14,
+      "node_i": 14,
+      "node_j": 20,
+      "section": 3,
+      "transf": "PDelta"
+    },
+    {
+      "tag": 15,
+      "node_i": 15,
+      "node_j": 21,
+      "section": 3,
+      "transf": "PDelta"
+    },
+    {
+      "tag": 16,
+      "node_i": 16,
+      "node_j": 22,
+      "section": 3,
+      "transf": "PDelta"
+    },
+    {
+      "tag": 17,
+      "node_i": 17,
+      "node_j": 23,
+      "section": 3,
+      "transf": "PDelta"
+    },
+    {
+      "tag": 18,
+      "node_i": 18,
+      "node_j": 24,
+      "section": 3,
+      "transf": "PDelta"
+    },
+    {
+      "tag": 19,
+      "node_i": 1,
+      "node_j": 5,
+      "section": 2,
+      "transf": "Linear"
+    },
+    {
+      "tag": 20,
+      "node_i": 5,
+      "node_j": 9,
+      "section": 2,
+      "transf": "Linear"
+    },
+    {
+      "tag": 21,
+      "node_i": 3,
+      "node_j": 7,
+      "section": 2,
+      "transf": "Linear"
+    },
+    {
+      "tag": 22,
+      "node_i": 7,
+      "node_j": 11,
+      "section": 2,
+      "transf": "Linear"
+    },
+    {
+      "tag": 23,
+      "node_i": 1,
+      "node_j": 3,
+      "section": 2,
+      "transf": "Linear"
+    },
+    {
+      "tag": 24,
+      "node_i": 5,
+      "node_j": 7,
+      "section": 2,
+      "transf": "Linear"
+    },
+    {
+      "tag": 25,
+      "node_i": 9,
+      "node_j": 11,
+      "section": 2,
+      "transf": "Linear"
+    },
+    {
+      "tag": 26,
+      "node_i": 13,
+      "node_j": 15,
+      "section": 4,
+      "transf": "Linear"
+    },
+    {
+      "tag": 27,
+      "node_i": 15,
+      "node_j": 17,
+      "section": 4,
+      "transf": "Linear"
+    },
+    {
+      "tag": 28,
+      "node_i": 14,
+      "node_j": 16,
+      "section": 4,
+      "transf": "Linear"
+    },
+    {
+      "tag": 29,
+      "node_i": 16,
+      "node_j": 18,
+      "section": 4,
+      "transf": "Linear"
+    },
+    {
+      "tag": 30,
+      "node_i": 13,
+      "node_j": 14,
+      "section": 4,
+      "transf": "Linear"
+    },
+    {
+      "tag": 31,
+      "node_i": 15,
+      "node_j": 16,
+      "section": 4,
+      "transf": "Linear"
+    },
+    {
+      "tag": 32,
+      "node_i": 17,
+      "node_j": 18,
+      "section": 4,
+      "transf": "Linear"
+    },
+    {
+      "tag": 33,
+      "node_i": 19,
+      "node_j": 21,
+      "section": 4,
+      "transf": "Linear"
+    },
+    {
+      "tag": 34,
+      "node_i": 21,
+      "node_j": 23,
+      "section": 4,
+      "transf": "Linear"
+    },
+    {
+      "tag": 35,
+      "node_i": 20,
+      "node_j": 22,
+      "section": 4,
+      "transf": "Linear"
+    },
+    {
+      "tag": 36,
+      "node_i": 22,
+      "node_j": 24,
+      "section": 4,
+      "transf": "Linear"
+    },
+    {
+      "tag": 37,
+      "node_i": 19,
+      "node_j": 20,
+      "section": 4,
+      "transf": "Linear"
+    },
+    {
+      "tag": 38,
+      "node_i": 21,
+      "node_j": 22,
+      "section": 4,
+      "transf": "Linear"
+    },
+    {
+      "tag": 39,
+      "node_i": 23,
+      "node_j": 24,
+      "section": 4,
+      "transf": "Linear"
+    },
+    {
+      "tag": 40,
+      "node_i": 1,
+      "node_j": 15,
+      "section": 5,
+      "transf": "Linear"
+    }
+  ],
+  "loads": [
+    {
+      "tag": 1,
+      "node": 1,
+      "Fx": 0.0,
+      "Fy": 0.0,
+      "Fz": -60.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 2,
+      "node": 3,
+      "Fx": 0.0,
+      "Fy": 0.0,
+      "Fz": -60.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 3,
+      "node": 5,
+      "Fx": 0.0,
+      "Fy": 0.0,
+      "Fz": -110.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 4,
+      "node": 7,
+      "Fx": 0.0,
+      "Fy": 0.0,
+      "Fz": -110.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 5,
+      "node": 9,
+      "Fx": 0.0,
+      "Fy": 0.0,
+      "Fz": -60.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 6,
+      "node": 11,
+      "Fx": 0.0,
+      "Fy": 0.0,
+      "Fz": -60.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 7,
+      "node": 13,
+      "Fx": 0.0,
+      "Fy": 0.0,
+      "Fz": -60.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 8,
+      "node": 14,
+      "Fx": 0.0,
+      "Fy": 0.0,
+      "Fz": -60.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 9,
+      "node": 15,
+      "Fx": 0.0,
+      "Fy": 0.0,
+      "Fz": -110.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 10,
+      "node": 16,
+      "Fx": 0.0,
+      "Fy": 0.0,
+      "Fz": -110.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 11,
+      "node": 17,
+      "Fx": 0.0,
+      "Fy": 0.0,
+      "Fz": -60.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 12,
+      "node": 18,
+      "Fx": 0.0,
+      "Fy": 0.0,
+      "Fz": -60.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 13,
+      "node": 19,
+      "Fx": 0.0,
+      "Fy": 0.0,
+      "Fz": -48.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 14,
+      "node": 20,
+      "Fx": 0.0,
+      "Fy": 0.0,
+      "Fz": -48.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 15,
+      "node": 21,
+      "Fx": 0.0,
+      "Fy": 0.0,
+      "Fz": -88.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 16,
+      "node": 22,
+      "Fx": 0.0,
+      "Fy": 0.0,
+      "Fz": -88.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 17,
+      "node": 23,
+      "Fx": 0.0,
+      "Fy": 0.0,
+      "Fz": -48.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 18,
+      "node": 24,
+      "Fx": 0.0,
+      "Fy": 0.0,
+      "Fz": -48.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 19,
+      "node": 1,
+      "Fx": 5.0,
+      "Fy": 0.0,
+      "Fz": 0.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 20,
+      "node": 3,
+      "Fx": 5.0,
+      "Fy": 0.0,
+      "Fz": 0.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 21,
+      "node": 5,
+      "Fx": 5.0,
+      "Fy": 0.0,
+      "Fz": 0.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 22,
+      "node": 7,
+      "Fx": 5.0,
+      "Fy": 0.0,
+      "Fz": 0.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 23,
+      "node": 9,
+      "Fx": 5.0,
+      "Fy": 0.0,
+      "Fz": 0.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 24,
+      "node": 11,
+      "Fx": 5.0,
+      "Fy": 0.0,
+      "Fz": 0.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 25,
+      "node": 13,
+      "Fx": 9.0,
+      "Fy": 0.0,
+      "Fz": 0.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 26,
+      "node": 14,
+      "Fx": 9.0,
+      "Fy": 0.0,
+      "Fz": 0.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 27,
+      "node": 15,
+      "Fx": 9.0,
+      "Fy": 0.0,
+      "Fz": 0.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 28,
+      "node": 16,
+      "Fx": 9.0,
+      "Fy": 0.0,
+      "Fz": 0.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 29,
+      "node": 17,
+      "Fx": 9.0,
+      "Fy": 0.0,
+      "Fz": 0.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 30,
+      "node": 18,
+      "Fx": 9.0,
+      "Fy": 0.0,
+      "Fz": 0.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 31,
+      "node": 19,
+      "Fx": 13.0,
+      "Fy": 0.0,
+      "Fz": 0.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 32,
+      "node": 20,
+      "Fx": 13.0,
+      "Fy": 0.0,
+      "Fz": 0.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 33,
+      "node": 21,
+      "Fx": 13.0,
+      "Fy": 0.0,
+      "Fz": 0.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 34,
+      "node": 22,
+      "Fx": 13.0,
+      "Fy": 0.0,
+      "Fz": 0.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 35,
+      "node": 23,
+      "Fx": 13.0,
+      "Fy": 0.0,
+      "Fz": 0.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    },
+    {
+      "tag": 36,
+      "node": 24,
+      "Fx": 13.0,
+      "Fy": 0.0,
+      "Fz": 0.0,
+      "Mx": 0.0,
+      "My": 0.0,
+      "Mz": 0.0
+    }
+  ],
+  "analysis": {
+    "kind": "Static",
+    "load_steps": 10,
+    "control_node": 0,
+    "direction": "X",
+    "target_displacement": 0.09,
+    "pushover_steps": 60,
+    "record_file": "",
+    "record_dt": 0.0,
+    "record_scale": 9.81,
+    "damping": 0.05,
+    "time_step": 0.0,
+    "duration": 10.0,
+    "masses_from_loads": true,
+    "gravity": 9.81,
+    "n_modes": 12,
+    "spectrum_file": "",
+    "sds": 0.8,
+    "sd1": 0.4,
+    "tl": 6.0,
+    "spectrum_scale": 9.81,
+    "combination": "CQC"
+  },
+  "grid": {
+    "x": [
+      {
+        "label": "A",
+        "ordinate": 0.0
+      },
+      {
+        "label": "B",
+        "ordinate": 6.0
+      },
+      {
+        "label": "C",
+        "ordinate": 12.0
+      }
+    ],
+    "y": [
+      {
+        "label": "1",
+        "ordinate": 0.0
+      },
+      {
+        "label": "2",
+        "ordinate": 5.0
+      }
+    ],
+    "stories": [
+      {
+        "name": "Base",
+        "elevation": 0.0
+      },
+      {
+        "name": "Story1",
+        "elevation": 4.0
+      },
+      {
+        "name": "Story2",
+        "elevation": 7.2
+      },
+      {
+        "name": "Story3",
+        "elevation": 10.4
+      }
+    ]
+  }
+}

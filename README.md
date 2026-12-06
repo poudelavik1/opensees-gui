@@ -96,7 +96,37 @@ python -m opensees_gui examples/three_story_frame.osg.json # open a sample proje
 ```
 
 **Quick start:** **Model → Generate 3D frame**, then **Analysis → Run** (F5), then
-**File → Export OpenSeesPy script** (Ctrl+E).
+**File → Export OpenSeesPy script** (Ctrl+E). To see everything at once, open the
+[all-in-one example](#all-in-one-example).
+
+### All-in-one example
+
+`examples/all_in_one.osg.json` uses every feature in one model (built by
+`examples/make_all_in_one.py`, which shows how to script the app in Python):
+
+- grid lines A–C, 1–2 and three storeys of different heights (4.0, 3.2, 3.2 m)
+- columns and beams drawn on the grid, plus a steel brace
+- **nonlinear fiber sections**: RC columns on the ground storey, steel I beams on the
+  first floor; elastic (cracked) concrete columns and beams above
+- gravity loads, triangular lateral loads in X, and 5 t of equipment mass on the roof
+- analysis settings for every analysis type
+
+Try it:
+
+```bash
+python -m opensees_gui examples/all_in_one.osg.json
+```
+
+1. **Run** (F5): static analysis. Set **Show:** to *Bending moment My* for the diagrams,
+   and open **Storey drifts**.
+2. **Analysis settings → Pushover**, Run: the curve rises, peaks at about 845 kN near
+   0.07 m and starts to soften as the RC ground storey yields; the drifts show the
+   ground storey taking most of the movement.
+3. **Time history**, **Modal** (12 modes, click a mode and tick Animate) and
+   **Response spectrum**: each runs in a second or two.
+4. Switch on **2 views** and step through the **Plan** and **Elevation** views.
+
+The test suite runs every analysis type on this example (`tests/test_all_in_one.py`).
 
 ### Drawing on a grid: nodes, beams and columns
 
@@ -326,7 +356,8 @@ opensees_gui/
 ├── gui/        PySide6 windows, 3D views, property panel, code panel, dialogs, icons
 ├── runner.py   runs a generated script in a separate process
 └── dev.py      dev mode: restarts the app when you save a file
-examples/       sample projects and a sample .e2k file
+examples/       sample projects (including the all-in-one example and its builder
+                script) and a sample .e2k file
 tests/          pytest suite; checks generated scripts against hand calculations
 ```
 
