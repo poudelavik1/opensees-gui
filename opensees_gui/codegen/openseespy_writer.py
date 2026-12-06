@@ -141,6 +141,51 @@ def _time_history(w, model: Model) -> None:
     w("        history['peak_displacement'], history['peak_time'] = u, ops.getTime()")
     w("        history['peak_shape'] = {str(t): ops.nodeDisp(t) for t in ops.getNodeTags()}")
     w("pushover = None")
+    w("modal = None")
+
+
+def _modal(w, model: Model) -> None:
+    """Eigen analysis: periods, mode shapes and modal participation."""
+    a = model.analysis
+    masses = model.node_masses()
+    n = max(int(a.n_modes), 1)
+    w(f"# Modal analysis: the first {n} modes")
+    w("masses = {" + ", ".join(f"{t}: {_num(m)}" for t, m in sorted(masses.items())) + "}")
+    w("try:")
+    w(f"    eigenvalues = ops.eigen({n})")
+    w("except Exception:  # very small models: use the full solver")
+    w(f"    eigenvalues = ops.eigen('-fullGenLapack', {n})")
+    w("total_mass = sum(masses.values())")
+    w("# twisting about the vertical axis through the centre of mass")
+    w("xc = sum(m * ops.nodeCoord(t)[0] for t, m in masses.items()) / total_mass")
+    w("yc = sum(m * ops.nodeCoord(t)[1] for t, m in masses.items()) / total_mass")
+    w("arm = {t: (ops.nodeCoord(t)[0] - xc, ops.nodeCoord(t)[1] - yc) for t in masses}")
+    w("polar = sum(m * (arm[t][0] ** 2 + arm[t][1] ** 2) for t, m in masses.items())")
+    w("modal = {'total_mass': total_mass, 'centre_of_mass': [xc, yc], 'modes': []}")
+    w("cumulative = [0.0, 0.0, 0.0, 0.0]")
+    w("for k, lam in enumerate(eigenvalues, start=1):")
+    w("    omega = lam ** 0.5 if lam > 0 else 0.0")
+    w("    shape = {t: ops.nodeEigenvector(t, k)[:3] for t in ops.getNodeTags()}")
+    w("    # generalized mass and participation in X, Y, Z (translational masses)")
+    w("    mn = sum(m * sum(c * c for c in shape[t]) for t, m in masses.items())")
+    w("    factors = [sum(m * shape[t][d] for t, m in masses.items()) / mn for d in range(3)]")
+    w("    ratios = [g * g * mn / total_mass for g in factors]")
+    w("    twist = sum(m * (-arm[t][1] * shape[t][0] + arm[t][0] * shape[t][1])")
+    w("                for t, m in masses.items()) / mn")
+    w("    factors.append(twist)")
+    w("    ratios.append(twist * twist * mn / polar if polar else 0.0)   # rotation about Z")
+    w("    cumulative = [c + r for c, r in zip(cumulative, ratios)]")
+    w("    biggest = max(abs(c) for u in shape.values() for c in u) or 1.0")
+    w("    modal['modes'].append({")
+    w("        'mode': k, 'period': 2 * 3.141592653589793 / omega if omega else 0.0,")
+    w("        'frequency': omega / (2 * 3.141592653589793),")
+    w("        'participation_factor': factors, 'mass_ratio': ratios,")
+    w("        'cumulative_mass_ratio': list(cumulative),")
+    w("        # shape scaled so the largest translation is 1")
+    w("        'shape': {str(t): [c / biggest for c in u] for t, u in shape.items()},")
+    w("    })")
+    w("ok = 0")
+    w("pushover = history = None")
 
 
 def _element_is_valid(model: Model, e: Element) -> bool:
@@ -194,7 +239,8 @@ def generate_script(model: Model, strict: bool = True) -> str:
 
     a = model.analysis
     history = a.kind == "Time history"
-    if history:
+    modal = a.kind == "Modal"
+    if history or modal:
         w("")
         w("# --------------------------------------------------------------- masses")
         w("# mass(node, mX, mY, mZ, 0, 0, 0)" + ("   own mass + |Fz| / g of its loads"
@@ -277,6 +323,8 @@ def generate_script(model: Model, strict: bool = True) -> str:
     w("ops.algorithm('Newton')")
     if history:
         _time_history(w, model)
+    elif modal:
+        _modal(w, model)
     elif not pushover:
         steps = max(int(a.load_steps), 1)
         w(f"ops.integrator('LoadControl', {_num(1.0 / steps)})")
@@ -284,6 +332,7 @@ def generate_script(model: Model, strict: bool = True) -> str:
         w(f"ok = ops.analyze({steps})")
         w("pushover = None")
         w("history = None")
+        w("modal = None")
     else:
         dof = 1 if a.direction == "X" else 2
         node = control_node(model)
@@ -331,6 +380,7 @@ def generate_script(model: Model, strict: bool = True) -> str:
         w("                                       for t in ops.getFixedNodes()))")
         w("    pushover['steps_done'] = step + 1")
         w("history = None")
+        w("modal = None")
 
     w("")
     w("# -------------------------------------------------------------- results")
@@ -339,10 +389,13 @@ def generate_script(model: Model, strict: bool = True) -> str:
     w("    'ok': ok == 0,")
     w("    # time history: the deformed shape at the largest response")
     w("    'displacements': (history or {}).get('peak_shape') or")
+    w("                     ({t: u + [0.0, 0.0, 0.0] for t, u in modal['modes'][0]['shape'].items()}")
+    w("                      if modal and modal['modes'] else None) or")
     w("                     {str(t): ops.nodeDisp(t) for t in ops.getNodeTags()},")
     w("    'reactions': {str(t): ops.nodeReaction(t) for t in ops.getFixedNodes()},")
     w("    'pushover': pushover,")
     w("    'time_history': history,")
+    w("    'modal': modal,")
     w("}")
     w("out = Path(__file__).with_name(Path(__file__).stem + '_results.json')")
     w("out.write_text(json.dumps(results, indent=2))")
@@ -352,6 +405,10 @@ def generate_script(model: Model, strict: bool = True) -> str:
     w("print('Analysis', 'succeeded' if ok == 0 else 'FAILED')")
     w("print('Largest translation at node', max_node, ':',")
     w("      [round(u, 6) for u in results['displacements'][max_node][:3]])")
+    w("if modal:")
+    w("    for m in modal['modes']:")
+    w("        print(f\"Mode {m['mode']}: T = {m['period']:.4f} s, mass X/Y/Z/RZ = \"")
+    w("              + ' / '.join(f'{100 * r:.1f}%' for r in m['mass_ratio']))")
     w("if history:")
     w("    print('Time history: periods', [round(T, 4) for T in history['periods']],")
     w("          's | peak displacement', round(history['peak_displacement'], 6),")

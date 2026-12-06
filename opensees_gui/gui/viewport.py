@@ -217,6 +217,11 @@ class ModelViewport(QWidget):
         self._wheel_timer.setSingleShot(True)
         self._wheel_timer.setInterval(300)
         self._wheel_timer.timeout.connect(self._show_labels_again)
+        self._deformed = None
+        self._anim_phase = 0.0
+        self._anim_timer = QTimer(self)
+        self._anim_timer.setInterval(40)            # 25 frames a second
+        self._anim_timer.timeout.connect(self._animate_step)
         self.rotation_lock = None  # None (free), "turntable", "x", "y" or "z"
 
         self._node_picker = vtk.vtkPointPicker()
@@ -234,6 +239,26 @@ class ModelViewport(QWidget):
         self.plotter.interactor.installEventFilter(self)
 
     # ------------------------------------------------------------ mouse
+    def set_animation(self, on):
+        """Swing the deformed shape (e.g. a mode shape) back and forth."""
+        if on:
+            self._anim_phase = 0.0
+            self._anim_timer.start()
+        else:
+            self._anim_timer.stop()
+            if self._deformed is not None:
+                mesh, base, delta = self._deformed
+                mesh.points = base + delta
+                self.plotter.render()
+
+    def _animate_step(self):
+        if self._deformed is None:
+            return
+        mesh, base, delta = self._deformed
+        self._anim_phase += 2 * np.pi / 40          # one cycle in 1.6 s
+        mesh.points = base + np.sin(self._anim_phase) * delta
+        self.plotter.render()
+
     def _hide_labels_while_moving(self):
         if self._label_actor is not None and not self._labels_hidden:
             self._label_actor.SetVisibility(False)
@@ -418,6 +443,7 @@ class ModelViewport(QWidget):
         self._label_actor, self._labels_hidden = None, False
         self._selection_actors = []
         self._scene = None   # (model, index, points, elems, size) of the last full draw
+        self._deformed = None  # (mesh, original points, drawn displacement)
         size = scene_size(model)
         selection = normalize_selection(selection)
         plane = self.plane(model)
@@ -495,9 +521,11 @@ class ModelViewport(QWidget):
             if umax > 0:
                 scale = 0.1 * size / umax
                 lines = np.hstack([[2, index[e.node_i], index[e.node_j]] for e in elems])
-                p.add_mesh(pv.PolyData(points + scale * u, lines=lines),
-                           color=DEFORMED_COLOR, line_width=3, pickable=False)
-                p.add_text(f"Deformed shape x{scale:.3g}", position="lower_left",
+                mesh = pv.PolyData(points + scale * u, lines=lines)
+                p.add_mesh(mesh, color=DEFORMED_COLOR, line_width=3, pickable=False)
+                self._deformed = (mesh, points.copy(), scale * u)   # for animation
+                title = results.get("title") or "Deformed shape"
+                p.add_text(f"{title}   (drawn x{scale:.3g})", position="lower_left",
                            font_size=9, color=DEFORMED_COLOR)
 
         if self._pending_camera:
@@ -951,6 +979,10 @@ class ViewArea(QWidget):
         for view in self.visible_views():
             if not view.update_selection(model, selection):
                 view.draw(model, selection, results)
+
+    def set_animation(self, on):
+        for view in self.views:
+            view.set_animation(on and view in self.visible_views())
 
     def set_view(self, view):
         self.active.set_view(view)

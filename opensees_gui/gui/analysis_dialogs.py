@@ -3,11 +3,13 @@
 import csv
 
 from PySide6.QtCharts import QChart, QChartView, QLineSeries, QValueAxis
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-                               QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QPushButton, QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
+                               QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
+                               QHeaderView, QLabel, QLineEdit, QPushButton, QSpinBox,
+                               QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout,
+                               QWidget)
 
 from ..core.ground_motion import SAMPLE_RECORD, read_record
 from ..core.model import ANALYSIS_TYPES, AnalysisSettings, Model
@@ -67,6 +69,7 @@ class AnalysisSettingsDialog(QDialog):
         self.pages.addWidget(static)
         self.pages.addWidget(push)
         self.pages.addWidget(self._history_page(model))
+        self.pages.addWidget(self._modal_page(model))
         self.kind.currentIndexChanged.connect(self.pages.setCurrentIndex)
         self.pages.setCurrentIndex(self.kind.currentIndex())
 
@@ -154,6 +157,24 @@ class AnalysisSettingsDialog(QDialog):
         dt = f"dt = {gm.dt:g} s, {gm.duration:g} s long" if gm.dt else "no dt in the file: enter it below"
         self.record_info.setText(f"{len(gm.values)} points, {dt}, peak {gm.peak:.4g}")
 
+    def _modal_page(self, model):
+        a = model.analysis
+        page = QWidget()
+        f = QFormLayout(page)
+        self.n_modes = QSpinBox()
+        self.n_modes.setRange(1, 1000)
+        self.n_modes.setValue(a.n_modes)
+        f.addRow("Number of modes", self.n_modes)
+        self.modal_masses = QCheckBox("Add mass |Fz| / g at each loaded node")
+        self.modal_masses.setChecked(a.masses_from_loads)
+        f.addRow("Masses", self.modal_masses)
+        note = QLabel("Periods, mode shapes and how much of the mass each mode moves in "
+                      "X, Y, Z and in rotation about Z (effective modal mass). Nodes can "
+                      "also have their own mass (Properties).")
+        note.setWordWrap(True)
+        f.addRow(note)
+        return page
+
     def settings(self) -> AnalysisSettings:
         kind = self.kind.currentText()
         history = kind == "Time history"
@@ -165,7 +186,8 @@ class AnalysisSettingsDialog(QDialog):
             record_file=self.record.text().strip(), record_dt=self.record_dt.value(),
             record_scale=self.record_scale.value(), damping=self.damping.value() / 100,
             time_step=self.time_step.value(), duration=self.duration.value(),
-            masses_from_loads=self.masses.isChecked(), gravity=self.gravity.value())
+            masses_from_loads=(self.modal_masses if kind == "Modal" else self.masses).isChecked(),
+            gravity=self.gravity.value(), n_modes=self.n_modes.value())
 
 
 class PushoverDialog(QDialog):
@@ -306,3 +328,83 @@ class TimeHistoryDialog(QDialog):
                 out.writerow(["time", "displacement", "base_shear"])
                 out.writerows(zip(self.data["time"], self.data["displacement"],
                                   self.data["base_shear"]))
+
+
+class ModalDialog(QDialog):
+    """Table of modes; picking a row shows that mode shape in the 3D view."""
+
+    mode_selected = Signal(int)      # index into modal["modes"]
+    animate = Signal(bool)
+
+    HEADERS = ["Mode", "Period (s)", "Frequency (Hz)", "Mass X %", "Mass Y %", "Mass Z %",
+               "Rot Z %", "Sum X %", "Sum Y %", "Sum Z %", "Sum Rot Z %"]
+
+    def __init__(self, modal: dict, parent=None):
+        super().__init__(parent)
+        self.data = modal
+        self.setWindowTitle("Modal analysis")
+        modes = modal["modes"]
+        self.table = QTableWidget(len(modes), len(self.HEADERS))
+        self.table.setHorizontalHeaderLabels(self.HEADERS)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        for r, m in enumerate(modes):
+            values = ([m["mode"], f"{m['period']:.4f}", f"{m['frequency']:.3f}"]
+                      + [f"{100 * v:.1f}" for v in m["mass_ratio"]]
+                      + [f"{100 * v:.1f}" for v in m["cumulative_mass_ratio"]])
+            for c, v in enumerate(values):
+                item = QTableWidgetItem(str(v))
+                item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                big = 3 <= c <= 6 and float(v) >= 10.0          # main direction of the mode
+                if big:
+                    item.setBackground(QColor("#dcebf8"))
+                self.table.setItem(r, c, item)
+        self.table.itemSelectionChanged.connect(self._picked)
+
+        cum = modes[-1]["cumulative_mass_ratio"] if modes else [0, 0, 0, 0]
+        note = QLabel(
+            f"Total mass {modal['total_mass']:.4g}. With {len(modes)} modes, the modes move "
+            f"{100 * cum[0]:.0f}% of the mass in X, {100 * cum[1]:.0f}% in Y and "
+            f"{100 * cum[2]:.0f}% in Z (codes often ask for 90%). Click a mode to see its "
+            "shape in the 3D view.")
+        note.setWordWrap(True)
+        self.animate_box = QCheckBox("Animate")
+        self.animate_box.toggled.connect(self.animate)
+        save = QPushButton("Save as CSV...")
+        save.clicked.connect(self.save_csv)
+        close = QPushButton("Close")
+        close.clicked.connect(self.accept)
+        row = QHBoxLayout()
+        row.addWidget(self.animate_box)
+        row.addStretch(1)
+        row.addWidget(save)
+        row.addWidget(close)
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.table, 1)
+        layout.addWidget(note)
+        layout.addLayout(row)
+        self.resize(900, 360)
+
+    def _picked(self):
+        rows = {i.row() for i in self.table.selectedIndexes()}
+        if rows:
+            self.mode_selected.emit(min(rows))
+
+    def done(self, result):
+        self.animate.emit(False)
+        super().done(result)
+
+    def save_csv(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Save modal results", "modes.csv",
+                                              "CSV (*.csv)")
+        if path:
+            with open(path, "w", newline="", encoding="utf-8") as f:
+                out = csv.writer(f)
+                out.writerow(["mode", "period", "frequency", "mass_x", "mass_y", "mass_z",
+                              "rot_z", "sum_x", "sum_y", "sum_z", "sum_rot_z"])
+                for m in self.data["modes"]:
+                    out.writerow([m["mode"], m["period"], m["frequency"], *m["mass_ratio"],
+                                  *m["cumulative_mass_ratio"]])

@@ -22,7 +22,8 @@ from ..core.drawing import beam_between, column_below
 from ..core.history import UndoHistory
 from ..core.model import FIBER_SHAPES, FiberSection, Model
 from ..runner import run_script
-from .analysis_dialogs import AnalysisSettingsDialog, PushoverDialog, TimeHistoryDialog
+from .analysis_dialogs import (AnalysisSettingsDialog, ModalDialog, PushoverDialog,
+                               TimeHistoryDialog)
 from .code_panel import CodePanel
 from .dialogs import (AddElementDialog, AddNodeDialog, FrameGeneratorDialog,
                       ImportPatternsDialog)
@@ -172,7 +173,7 @@ class MainWindow(QMainWindow):
 
         analysis_menu = self.menuBar().addMenu("&Analysis")
         self.act_settings = a("Analysis &settings...", self.edit_analysis_settings,
-                              tip="Static, pushover or time-history analysis")
+                              tip="Static, pushover, time-history or modal analysis")
         self.act_run = a("&Run analysis", self.run_analysis, "F5")
         analysis_menu.addAction(self.act_settings)
         analysis_menu.addAction(self.act_run)
@@ -931,6 +932,8 @@ class MainWindow(QMainWindow):
             if a.kind == "Pushover":
                 detail = (f", push in {a.direction} to {a.target_displacement:g} in "
                           f"{a.pushover_steps} steps")
+            elif a.kind == "Modal":
+                detail = f", {a.n_modes} modes"
             elif a.kind == "Time history":
                 detail = (f", {a.record_file or 'sample record'} in {a.direction}, "
                           f"{a.damping * 100:g}% damping")
@@ -1124,11 +1127,35 @@ class MainWindow(QMainWindow):
         if history and history.get("steps_done"):
             self._history_window = TimeHistoryDialog(history, self.model.units, self)
             self._history_window.show()
+        modal = (result.results or {}).get("modal")
+        if result.ok and modal and modal.get("modes"):
+            self._modal_window = ModalDialog(modal, self)
+            self._modal_window.mode_selected.connect(self.show_mode)
+            self._modal_window.animate.connect(self.viewport.set_animation)
+            self._modal_window.show()
+            self._modal_window.table.selectRow(0)
         if not result.ok:
             QMessageBox.warning(self, "Run analysis",
                                 "The analysis did not finish. See the Output panel."
                                 + ("\nThe plot shows the steps that did finish." if
                                    partial and partial.get("steps_done") else ""))
+
+    def show_mode(self, index):
+        """Draw mode index+1 of the last modal analysis as the deformed shape."""
+        modal = (self.results or {}).get("modal")
+        if not modal or not 0 <= index < len(modal["modes"]):
+            return
+        m = modal["modes"][index]
+        self.results["displacements"] = {t: u + [0.0, 0.0, 0.0] for t, u in m["shape"].items()}
+        main = max(range(4), key=lambda d: m["mass_ratio"][d])
+        what = ("X", "Y", "Z", "rotation about Z")[main]
+        self.results["title"] = (f"Mode {m['mode']}: T = {m['period']:.4g} s, "
+                                 f"{100 * m['mass_ratio'][main]:.0f}% of the mass in {what}")
+        animating = getattr(self, "_modal_window", None) and self._modal_window.animate_box.isChecked()
+        self.viewport.draw(self.model, self.selected_items(), self.results)
+        if animating:
+            self.viewport.set_animation(True)
+        self.statusBar().showMessage(self.results["title"])
 
     # ------------------------------------------------------------ files
     def _confirm_discard(self):

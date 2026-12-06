@@ -6,7 +6,7 @@ turning them into ready-to-run [OpenSeesPy](https://openseespydoc.readthedocs.io
 **Draw → assign properties → see the Python code write itself → run → see the deformed shape.**
 
 > **Status: early development (v0.1).** 3D frames with elastic or nonlinear (fiber)
-> members, nodal loads, static, pushover and time-history analysis work today. There is a lot still to build, and
+> members, nodal loads, static, pushover, time-history and modal analysis work today. There is a lot still to build, and
 > **everyone is welcome to contribute**: see [Contributing](#contributing).
 
 ## Why
@@ -47,6 +47,8 @@ nothing is hidden or locked in.
 - **Time-history analysis**: a ground acceleration record (plain text or PEER `.AT2`)
   shakes the structure in X or Y with Rayleigh damping; displacement and base shear
   against time are plotted, with the periods and peak values
+- **Modal analysis**: periods, mode shapes (shown and animated in the 3D view) and the
+  share of the mass each mode moves in X, Y, Z and in twisting about Z
 - Results verified against hand formulas, equilibrium and an independent time
   integration (see [How the results are checked](#how-the-results-are-checked))
 
@@ -187,6 +189,18 @@ moment `fy·Z/L`.
 
 Members with fiber sections respond nonlinearly in time history too.
 
+### Modal analysis
+
+1. Give the structure mass, as for time history (own node masses, and/or |Fz| / g from
+   the vertical loads).
+2. **Analysis → Analysis settings → Modal**, and set the number of modes.
+3. **Analysis → Run** (F5). A table lists each mode's period and frequency and the
+   **effective modal mass** in X, Y, Z and in rotation about Z (twisting, about the
+   centre of mass), with running totals. Each mode's main direction is highlighted;
+   codes often ask for modes that together move 90% of the mass.
+4. Click a mode to draw its shape in the 3D view; tick **Animate** to see it swing.
+   **Save as CSV** exports the table.
+
 ### How the results are checked
 
 The test suite (`python -m pytest`) checks the analysis results with methods that do
@@ -199,6 +213,7 @@ not depend on the app's own code:
 | Fiber members | Elastic range against PL³/3EI; steel pushover levels off at the plastic moment fy·Z/L; RC column reaches its bending capacity |
 | Pushover | Base shear equals the sum of the support reactions; gravity still carried |
 | Time history | Period against 2π√(m/k); sudden ground acceleration gives exactly 2× the static displacement (and 1.855× with 5% damping); the whole response to the sample record matches a separate single-degree-of-freedom Newmark solution step by step |
+| Modal | Periods, mass ratios and mode shapes of a two-mass cantilever against a separate numpy eigen solution; for a 3D building, periods and the X, Y, Z and twisting mass ratios equal OpenSees' own `modalProperties` |
 | Imports | An `.e2k` model exported to a script and imported back gives identical results; a 2D script matches running it in OpenSees directly |
 
 ### Importing an OpenSeesPy script
@@ -265,10 +280,11 @@ Done so far:
 - [x] Draw beams and columns by clicking grid points
 - [x] Nonlinear fiber sections (steel I, RC rectangle) and pushover analysis
 - [x] Time-history analysis with ground motion records
+- [x] Modal analysis: periods, animated mode shapes, modal participation
 
 Next (good places to help):
 
-- [ ] Modal analysis results: mode shapes and participation
+- [ ] Response spectrum analysis
 - [ ] Distributed (element) loads and load combinations
 - [ ] Rigid diaphragms and end releases (also for the .e2k import)
 - [ ] More fiber shapes and materials (confined concrete, Concrete02, circular sections)

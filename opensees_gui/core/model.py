@@ -16,7 +16,7 @@ from .grid import GridSystem
 DOF_LABELS = ("Ux", "Uy", "Uz", "Rx", "Ry", "Rz")
 TRANSF_TYPES = ("Linear", "PDelta", "Corotational")
 FIBER_SHAPES = ("Steel I", "RC rectangle")
-ANALYSIS_TYPES = ("Static", "Pushover", "Time history")
+ANALYSIS_TYPES = ("Static", "Pushover", "Time history", "Modal")
 
 
 @dataclass
@@ -155,6 +155,7 @@ class AnalysisSettings:
     duration: float = 0.0            # 0 = the whole record
     masses_from_loads: bool = True   # add mass |Fz| / gravity at each loaded node
     gravity: float = 9.81
+    n_modes: int = 6                 # modal analysis: number of modes
 
 
 def _coerce(cls, data: dict):
@@ -312,6 +313,12 @@ class Model:
                 problems.append("Pushover needs a target displacement and at least 1 step.")
         if a.kind == "Time history":
             problems.extend(self._time_history_problems())
+        if a.kind == "Modal":
+            if not self.node_masses():
+                problems.append("Modal analysis needs mass: give nodes a mass, or loads "
+                                "with Fz and 'masses from loads' on.")
+            if a.n_modes < 1:
+                problems.append("Modal analysis needs at least 1 mode.")
         connected = {n for e in self.elements.values() for n in (e.node_i, e.node_j)}
         for tag in self.nodes:
             if tag not in connected:
