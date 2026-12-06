@@ -25,6 +25,7 @@ DEFORMED_COLOR = "#f4a261"
 GRID_COLOR = "#9cc9ea"   # dashed grid on the three walls
 AXIS_COLOR = "#1f6fb5"   # x, y, z axes along the edges of the grid box
 
+MAX_NODE_LABELS = 300  # more node numbers than this are unreadable and slow to draw
 CLICK_PIXELS = 5  # mouse moving less than this between press and release is a click
 DEG_PER_PIXEL = 0.4  # locked rotation speed
 
@@ -415,6 +416,8 @@ class ModelViewport(QWidget):
         self._node_tags, self._element_tags, self._grid_points = [], [], []
         self._load_meshes = []
         self._label_actor, self._labels_hidden = None, False
+        self._selection_actors = []
+        self._scene = None   # (model, index, points, elems, size) of the last full draw
         size = scene_size(model)
         selection = normalize_selection(selection)
         plane = self.plane(model)
@@ -455,30 +458,20 @@ class ModelViewport(QWidget):
                 render_lines_as_tubes=True, pickable=True)
             self._element_tags = [e.tag for e in elems]
 
-        # Selection highlight
-        sel_elements, sel_nodes = set(), set()
-        for kind, tag in selection:
-            if kind == "elements":
-                sel_elements.add(tag)
-            elif kind == "sections":
-                sel_elements.update(e.tag for e in elems if e.section == tag)
-            elif kind == "nodes":
-                sel_nodes.add(tag)
-        hl = [e for e in elems if e.tag in sel_elements]
-        if hl:
-            lines = np.hstack([[2, index[e.node_i], index[e.node_j]] for e in hl])
-            p.add_mesh(pv.PolyData(points, lines=lines), color=SELECTED_COLOR, line_width=8,
-                       render_lines_as_tubes=True, pickable=False)
-        hn = [model.nodes[t].coords for t in sorted(sel_nodes) if t in model.nodes]
-        if hn:
-            p.add_mesh(pv.PolyData(np.array(hn, dtype=float)), color=SELECTED_COLOR,
-                       point_size=18, render_points_as_spheres=True, pickable=False)
+        # Selection highlight and load arrows: redrawn on their own when only the
+        # selection changes (see update_selection)
+        self._scene = (model, index, points, elems, size)
+        self._draw_selection_layer(model, selection)
 
         # Nodes
         self._node_actor = p.add_mesh(pv.PolyData(points), color=NODE_COLOR, point_size=9,
                                       render_points_as_spheres=True, pickable=True)
         self._node_tags = tags
-        if self.show_labels:
+        if self.show_labels and len(tags) > MAX_NODE_LABELS:
+            p.add_text(f"Node numbers hidden ({len(tags)} nodes): use a Plan or "
+                       "Elevation view to see them", position="lower_right", font_size=8,
+                       color="#777777")
+        elif self.show_labels:
             # Kept so they can be hidden while the view moves: drawing hundreds of
             # labels every frame is what makes rotating slow.
             self._label_actor = p.add_point_labels(
@@ -493,6 +486,57 @@ class ModelViewport(QWidget):
             glyphs = pv.PolyData(np.array(supported, dtype=float)).glyph(
                 geom=cube, scale=False, orient=False)
             p.add_mesh(glyphs, color=SUPPORT_COLOR, pickable=False)
+
+        # Deformed shape
+        if results and self.show_deformed and elems:
+            disp = results.get("displacements", {})
+            u = np.array([disp.get(str(t), [0.0] * 6)[:3] for t in tags], dtype=float)
+            umax = np.abs(u).max()
+            if umax > 0:
+                scale = 0.1 * size / umax
+                lines = np.hstack([[2, index[e.node_i], index[e.node_j]] for e in elems])
+                p.add_mesh(pv.PolyData(points + scale * u, lines=lines),
+                           color=DEFORMED_COLOR, line_width=3, pickable=False)
+                p.add_text(f"Deformed shape x{scale:.3g}", position="lower_left",
+                           font_size=9, color=DEFORMED_COLOR)
+
+        if self._pending_camera:
+            view, self._pending_camera = self._pending_camera, None
+            self.set_view(view)
+        elif reset_camera:
+            self.set_view(self.home_view)
+        p.render()
+
+    def _draw_selection_layer(self, model, selection):
+        """Orange highlight of the selection, and the load arrows (a selected load's
+        arrow is bigger and orange). Its actors are kept so that a selection change
+        can replace just this layer."""
+        _, index, points, elems, size = self._scene
+        selection = normalize_selection(selection)
+
+        def add(mesh, **kwargs):
+            actor = self.plotter.add_mesh(mesh, render=False, **kwargs)
+            self._selection_actors.append(actor)
+            return actor
+
+        # Selection highlight
+        sel_elements, sel_nodes = set(), set()
+        for kind, tag in selection:
+            if kind == "elements":
+                sel_elements.add(tag)
+            elif kind == "sections":
+                sel_elements.update(e.tag for e in elems if e.section == tag)
+            elif kind == "nodes":
+                sel_nodes.add(tag)
+        hl = [e for e in elems if e.tag in sel_elements]
+        if hl:
+            lines = np.hstack([[2, index[e.node_i], index[e.node_j]] for e in hl])
+            add(pv.PolyData(points, lines=lines), color=SELECTED_COLOR, line_width=8,
+                render_lines_as_tubes=True, pickable=False)
+        hn = [model.nodes[t].coords for t in sorted(sel_nodes) if t in model.nodes]
+        if hn:
+            add(pv.PolyData(np.array(hn, dtype=float)), color=SELECTED_COLOR,
+                point_size=18, render_points_as_spheres=True, pickable=False)
 
         # Point loads (forces only). Each arrow is clickable and selects its load.
         sel_loads = {tag for kind, tag in selection if kind == "loads"}
@@ -514,29 +558,22 @@ class ModelViewport(QWidget):
         for selected, (starts, dirs, lengths, tags_) in arrows.items():
             if tags_:
                 mesh = arrows_mesh(starts, dirs, lengths, tags_)
-                actor = p.add_mesh(mesh, color=SELECTED_COLOR if selected else LOAD_COLOR,
-                                   pickable=True)
+                actor = add(mesh, color=SELECTED_COLOR if selected else LOAD_COLOR,
+                            pickable=True)
                 self._load_meshes.append((actor, mesh))
 
-        # Deformed shape
-        if results and self.show_deformed and elems:
-            disp = results.get("displacements", {})
-            u = np.array([disp.get(str(t), [0.0] * 6)[:3] for t in tags], dtype=float)
-            umax = np.abs(u).max()
-            if umax > 0:
-                scale = 0.1 * size / umax
-                lines = np.hstack([[2, index[e.node_i], index[e.node_j]] for e in elems])
-                p.add_mesh(pv.PolyData(points + scale * u, lines=lines),
-                           color=DEFORMED_COLOR, line_width=3, pickable=False)
-                p.add_text(f"Deformed shape x{scale:.3g}", position="lower_left",
-                           font_size=9, color=DEFORMED_COLOR)
 
-        if self._pending_camera:
-            view, self._pending_camera = self._pending_camera, None
-            self.set_view(view)
-        elif reset_camera:
-            self.set_view(self.home_view)
-        p.render()
+    def update_selection(self, model, selection):
+        """Show a new selection without redrawing the whole scene. Returns False when
+        the scene must be drawn in full first (nothing drawn yet, or another model)."""
+        if self._scene is None or self._scene[0] is not model:
+            return False
+        for actor in self._selection_actors:
+            self.plotter.remove_actor(actor, render=False)
+        self._selection_actors = []
+        self._draw_selection_layer(model, selection)
+        self.plotter.render()
+        return True
 
     def _draw_grid(self, model, planes=(0, 1, 2)):
         """Grid box behind the model: dashed grids on the floor and two back walls,
@@ -907,6 +944,13 @@ class ViewArea(QWidget):
         for view in self.visible_views():
             view.draw(model, selection, results, reset_camera)
         self.update_headers(model)
+
+    def update_selection(self, model, selection, results=None):
+        """A new selection: each view replaces only its highlight layer."""
+        self._last_draw = (model, selection, results)
+        for view in self.visible_views():
+            if not view.update_selection(model, selection):
+                view.draw(model, selection, results)
 
     def set_view(self, view):
         self.active.set_view(view)

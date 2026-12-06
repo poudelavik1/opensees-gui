@@ -543,8 +543,8 @@ class MainWindow(QMainWindow):
         items = self.selected_items()
         objs = [getattr(self.model, k)[t] for k, t in items]
         self.properties.show_objects(self.model, objs)
-        if redraw:
-            self.viewport.draw(self.model, items, self.results)
+        if redraw:  # only the highlight layer is redrawn, not the whole scene
+            self.viewport.update_selection(self.model, items, self.results)
             self.code_panel.show_selection(self.model, items)
         if items:
             kinds = {k for k, _ in items}

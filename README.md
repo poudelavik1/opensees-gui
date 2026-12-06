@@ -50,7 +50,9 @@ nothing is hidden or locked in.
 - Lock mouse rotation: free, Z up (turntable), or about X, Y or Z only
 - Toolbar icons next to every dropdown, kept in sync
 - Smooth on large models: node numbers are hidden while you rotate, pan or zoom and come
-  back when you stop; load arrows are drawn in one batch
+  back when you stop; load arrows are drawn in one batch; selecting only redraws the
+  highlight. Above 300 nodes in a view the numbers are left out (use a Plan or
+  Elevation view to see them)
 
 **Files**
 - Projects saved as readable JSON (`*.osg.json`)
