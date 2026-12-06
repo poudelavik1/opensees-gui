@@ -15,6 +15,8 @@ from .grid import GridSystem
 
 DOF_LABELS = ("Ux", "Uy", "Uz", "Rx", "Ry", "Rz")
 TRANSF_TYPES = ("Linear", "PDelta", "Corotational")
+FIBER_SHAPES = ("Steel I", "RC rectangle")
+ANALYSIS_TYPES = ("Static", "Pushover")
 
 
 @dataclass
@@ -55,6 +57,55 @@ class ElasticSection:
 
 
 @dataclass
+class FiberSection:
+    """Nonlinear section made of fibers, for forceBeamColumn members.
+
+    "Steel I": an I / wide-flange shape of Steel02 steel.
+    "RC rectangle": Concrete01 concrete with Steel02 bars along the top and bottom.
+
+    The depth d lies along local y, so the strong axis is local z: like Iz of an
+    elastic section, it takes gravity bending in beams. Units as in the model
+    (defaults: kN, m; stresses in kN/m2).
+    """
+
+    tag: int
+    name: str = "Fiber section"
+    shape: str = "Steel I"
+    d: float = 0.40          # depth
+    b: float = 0.20          # width (flange width for Steel I)
+    tf: float = 0.015        # flange thickness (Steel I)
+    tw: float = 0.010        # web thickness (Steel I)
+    cover: float = 0.04      # to the bar centres (RC)
+    bars: int = 3            # bars along the top, and the same along the bottom (RC)
+    bar_area: float = 3.14e-4
+    E: float = 2.0e8         # steel modulus
+    fy: float = 3.45e5       # steel yield stress (345 MPa)
+    hardening: float = 0.01  # strain-hardening ratio
+    fc: float = 3.0e4        # concrete strength f'c (30 MPa), RC only
+    G: float = 7.7e7         # shear modulus for the (elastic) torsion
+
+    def torsion_constant(self) -> float:
+        if self.shape == "Steel I":
+            return (2 * self.b * self.tf ** 3 + (self.d - 2 * self.tf) * self.tw ** 3) / 3
+        a, c = max(self.d, self.b), min(self.d, self.b)
+        return a * c ** 3 * (1 / 3 - 0.21 * c / a * (1 - c ** 4 / (12 * a ** 4)))
+
+    def problems(self) -> List[str]:
+        out = []
+        if self.shape not in FIBER_SHAPES:
+            out.append(f"Section {self.tag} has unknown shape '{self.shape}'.")
+        if min(self.d, self.b, self.E, self.fy, self.G) <= 0:
+            out.append(f"Section {self.tag}: d, b, E, fy and G must be positive.")
+        if self.shape == "Steel I" and not (0 < 2 * self.tf < self.d and 0 < self.tw < self.b):
+            out.append(f"Section {self.tag}: flanges or web do not fit in the depth/width.")
+        if self.shape == "RC rectangle" and not (0 < 2 * self.cover < min(self.d, self.b)
+                                                 and self.bars >= 2 and self.bar_area > 0
+                                                 and self.fc > 0):
+            out.append(f"Section {self.tag}: check cover, bars (2 or more), bar area and fc.")
+        return out
+
+
+@dataclass
 class Element:
     tag: int
     node_i: int
@@ -81,7 +132,17 @@ class NodalLoad:
 
 @dataclass
 class AnalysisSettings:
+    """Static: all loads in load_steps steps (Newton), which also follows nonlinear
+    members. Pushover: the vertical loads first, then the control node is pushed
+    sideways to target_displacement in pushover_steps steps, in proportion to the
+    horizontal loads (or at the control node alone if there are none)."""
+
+    kind: str = "Static"
     load_steps: int = 1
+    control_node: int = 0            # 0 = the highest node
+    direction: str = "X"
+    target_displacement: float = 0.1
+    pushover_steps: int = 100
 
 
 def _coerce(cls, data: dict):
@@ -105,7 +166,7 @@ class Model:
     def __init__(self) -> None:
         self.units = "kN, m"
         self.nodes: Dict[int, Node] = {}
-        self.sections: Dict[int, ElasticSection] = {}
+        self.sections: Dict[int, "ElasticSection | FiberSection"] = {}
         self.elements: Dict[int, Element] = {}
         self.loads: Dict[int, NodalLoad] = {}
         self.analysis = AnalysisSettings()
@@ -126,6 +187,13 @@ class Model:
         tag = tag or self._next_tag(self.sections)
         props.setdefault("name", f"Section {tag}")
         section = ElasticSection(tag, **props)
+        self.sections[tag] = section
+        return section
+
+    def add_fiber_section(self, tag=None, **props) -> FiberSection:
+        tag = tag or self._next_tag(self.sections)
+        props.setdefault("name", f"Fiber {tag}")
+        section = FiberSection(tag, **props)
         self.sections[tag] = section
         return section
 
@@ -215,6 +283,19 @@ class Model:
                 problems.append(f"Element {e.tag} refers to missing section {e.section}.")
             if e.transf not in TRANSF_TYPES:
                 problems.append(f"Element {e.tag} has unknown transformation '{e.transf}'.")
+        for s in self.sections.values():
+            if isinstance(s, FiberSection):
+                problems.extend(s.problems())
+        a = self.analysis
+        if a.kind not in ANALYSIS_TYPES:
+            problems.append(f"Unknown analysis type '{a.kind}'.")
+        if a.kind == "Pushover":
+            if a.direction not in ("X", "Y"):
+                problems.append("Pushover direction must be X or Y.")
+            if a.control_node and a.control_node not in self.nodes:
+                problems.append(f"Pushover control node {a.control_node} does not exist.")
+            if a.target_displacement == 0 or a.pushover_steps < 1:
+                problems.append("Pushover needs a target displacement and at least 1 step.")
         connected = {n for e in self.elements.values() for n in (e.node_i, e.node_j)}
         for tag in self.nodes:
             if tag not in connected:
@@ -240,7 +321,8 @@ class Model:
             "version": 1,
             "units": self.units,
             "nodes": [asdict(n) for n in self.nodes.values()],
-            "sections": [asdict(s) for s in self.sections.values()],
+            "sections": [dict(asdict(s), type="fiber") if isinstance(s, FiberSection)
+                         else asdict(s) for s in self.sections.values()],
             "elements": [asdict(e) for e in self.elements.values()],
             "loads": [asdict(l) for l in self.loads.values()],
             "analysis": asdict(self.analysis),
@@ -255,7 +337,8 @@ class Model:
             n = _coerce(Node, d)
             model.nodes[n.tag] = n
         for d in data.get("sections", []):
-            s = _coerce(ElasticSection, d)
+            cls = FiberSection if d.get("type") == "fiber" else ElasticSection
+            s = _coerce(cls, {k: v for k, v in d.items() if k != "type"})
             model.sections[s.tag] = s
         for d in data.get("elements", []):
             e = _coerce(Element, d)

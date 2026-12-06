@@ -5,8 +5,8 @@ turning them into ready-to-run [OpenSeesPy](https://openseespydoc.readthedocs.io
 
 **Draw → assign properties → see the Python code write itself → run → see the deformed shape.**
 
-> **Status: early development (v0.1).** Elastic 3D frames, nodal loads and linear
-> static analysis work today. There is a lot still to build, and
+> **Status: early development (v0.1).** 3D frames with elastic or nonlinear (fiber)
+> members, nodal loads, static and pushover analysis work today. There is a lot still to build, and
 > **everyone is welcome to contribute**: see [Contributing](#contributing).
 
 ## Why
@@ -25,7 +25,9 @@ nothing is hidden or locked in.
   Y grid lines (1, 2, 3...), edited in a **Grid data** table
 - **Draw beams** and **Draw columns** by clicking grid points, and **Draw nodes** on the grid
 - **Generate 3D frame** for regular multi-storey buildings in one step
-- Supports (6-DOF fixity), elastic beam-column sections, nodal forces and moments
+- Supports (6-DOF fixity), elastic sections, nodal forces and moments
+- **Nonlinear fiber sections**: steel I-shapes (Steel02) and reinforced-concrete
+  rectangles (Concrete01 + Steel02 bars), for members that can yield
 - Select many items at once and assign properties to all of them
 - **Undo / redo** every change (Ctrl+Z, Ctrl+Y)
 - Model check: missing supports, zero-length or unconnected members, and more
@@ -40,6 +42,8 @@ nothing is hidden or locked in.
   flash green, and selecting an item highlights its lines
 - Export a standalone OpenSeesPy script (Ctrl+E)
 - Run the analysis from the app (F5) and view the deformed shape
+- **Pushover analysis**: vertical loads first, then a control node is pushed sideways;
+  the base shear against displacement curve is shown and can be saved as CSV
 
 **Viewing**
 - **Two views** side by side, as in structural analysis software: a plan view and a 3D view (Ctrl+2)
@@ -137,6 +141,29 @@ frame and imports start a fresh history.
   rigid diaphragms, end releases, insertion points, springs, masses and load
   combinations. **Check the imported model against the original before relying on it.**
 
+### Nonlinear analysis: fiber sections and pushover
+
+1. **Model → Add fiber section (nonlinear)** and pick **Steel I** or **RC rectangle**.
+   Set its sizes and materials in **Properties**: depth `d`, width `b`, flange and web
+   thickness `tf`, `tw` (steel), cover, bars and bar area (RC), steel `E`, `fy` and
+   strain-hardening ratio, concrete `fc`. Units follow the model (kN, m, kN/m²).
+2. Assign it to members: select them (e.g. **Select → All members**), pick the section in
+   Properties, **Apply**. These members become `forceBeamColumn` elements with fibers.
+3. **Analysis → Analysis settings**:
+   - **Static**: all loads in a number of load steps (Newton). Use more steps when
+     members may yield.
+   - **Pushover**: the vertical loads are applied and held, then the control node
+     (default: the highest node) is pushed in X or Y to the target displacement, in
+     proportion to the horizontal loads in that direction.
+4. **Analysis → Run** (F5). The pushover curve (base shear against the control node's
+   displacement) opens in its own window, also when the push stopped early, and can be
+   saved as CSV. The 3D view shows the deformed shape at the end.
+
+The depth `d` lies along the member's local y axis, so the strong axis takes gravity
+bending in beams and sway in Y in columns (as `Iz` does for elastic sections). Tests
+check the fiber members against `PL³/3EI` and the pushover plateau against the plastic
+moment `fy·Z/L`.
+
 ### Importing an OpenSeesPy script
 
 **File → Import OpenSeesPy script (.py)** reads the model an existing script builds:
@@ -199,14 +226,15 @@ Done so far:
 - [x] Two views, story plans and grid line elevations
 - [x] Undo / redo
 - [x] Draw beams and columns by clicking grid points
+- [x] Nonlinear fiber sections (steel I, RC rectangle) and pushover analysis
 
 Next (good places to help):
 
 - [ ] Nodal masses and modal (eigen) analysis
 - [ ] Distributed (element) loads and load combinations
 - [ ] Rigid diaphragms and end releases (also for the .e2k import)
-- [ ] Nonlinear materials (Steel01/02, Concrete01/02) and fiber sections
-- [ ] Pushover and time-history analysis
+- [ ] More fiber shapes and materials (confined concrete, Concrete02, circular sections)
+- [ ] Time-history (dynamic) analysis
 - [ ] Results: force diagrams, reactions table, mode shapes
 - [ ] Shell elements for slabs and walls
 - [ ] Windows / Mac / Linux installers

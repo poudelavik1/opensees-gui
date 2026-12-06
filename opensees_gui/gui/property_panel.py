@@ -15,16 +15,17 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGridLayout,
                                QLabel, QLineEdit, QMessageBox, QPushButton,
                                QSpinBox, QVBoxLayout, QWidget)
 
-from ..core.model import DOF_LABELS, TRANSF_TYPES, Model
+from ..core.model import DOF_LABELS, FIBER_SHAPES, TRANSF_TYPES, Model
 from .widgets import NumberEdit
 
 # Fields that point to other objects in the model, shown as drop-downs.
 REFERENCE_FIELDS = {"node_i": "nodes", "node_j": "nodes", "node": "nodes", "section": "sections"}
-CHOICE_FIELDS = {"transf": TRANSF_TYPES}
+CHOICE_FIELDS = {"transf": TRANSF_TYPES, "shape": FIBER_SHAPES}
 # Fields that make no sense to set to one value on many objects at once.
 SINGLE_ONLY_FIELDS = {"x", "y", "z", "node_i", "node_j", "node", "name"}
 
-KIND_NAMES = {"Node": "nodes", "ElasticSection": "sections", "Element": "members",
+KIND_NAMES = {"Node": "nodes", "ElasticSection": "sections", "FiberSection": "sections",
+              "Element": "members",
               "NodalLoad": "loads"}
 
 

@@ -20,8 +20,9 @@ from ..core.e2k_import import build_model, parse_e2k
 from ..core.opensees_import import import_opensees_script
 from ..core.drawing import beam_between, column_below
 from ..core.history import UndoHistory
-from ..core.model import Model
+from ..core.model import FIBER_SHAPES, FiberSection, Model
 from ..runner import run_script
+from .analysis_dialogs import AnalysisSettingsDialog, PushoverDialog
 from .code_panel import CodePanel
 from .dialogs import (AddElementDialog, AddNodeDialog, FrameGeneratorDialog,
                       ImportPatternsDialog)
@@ -146,14 +147,16 @@ class MainWindow(QMainWindow):
         self.act_fill_grid = a("Nodes at all grid &points", self.fill_grid_nodes,
                                tip="Add a node at every empty grid intersection")
         self.act_node = a("Add &node...", self.add_node, "N")
-        self.act_section = a("Add &section", self.add_section)
+        self.act_section = a("Add &section", self.add_section, tip="Elastic section")
+        self.act_fiber = a("Add &fiber section (nonlinear)...", self.add_fiber_section,
+                           tip="Steel I or RC rectangle made of fibers: members can yield")
         self.act_element = a("Add &element...", self.add_element, "E")
         self.act_load = a("Add &load", self.add_load, "L")
         self.act_delete = a("&Delete selected", self.delete_selected, QKeySequence.Delete)
         self.act_check = a("&Check model", self.check_model)
         for act in (self.act_frame, None, self.act_grid_data, self.act_draw_nodes,
-                    self.act_draw_beam, self.act_draw_column, self.act_fill_grid, None, self.act_node, self.act_section, self.act_element,
-                    self.act_load, None, self.act_delete, self.act_check):
+                    self.act_draw_beam, self.act_draw_column, self.act_fill_grid, None, self.act_node, self.act_section, self.act_fiber,
+                    self.act_element, self.act_load, None, self.act_delete, self.act_check):
             model_menu.addSeparator() if act is None else model_menu.addAction(act)
 
         select_menu = self.menuBar().addMenu("&Select")
@@ -168,7 +171,10 @@ class MainWindow(QMainWindow):
         select_menu.addAction(a("&Clear selection", self._escape, "Esc"))
 
         analysis_menu = self.menuBar().addMenu("&Analysis")
-        self.act_run = a("&Run static analysis", self.run_analysis, "F5")
+        self.act_settings = a("Analysis &settings...", self.edit_analysis_settings,
+                              tip="Static or pushover (nonlinear) analysis")
+        self.act_run = a("&Run analysis", self.run_analysis, "F5")
+        analysis_menu.addAction(self.act_settings)
         analysis_menu.addAction(self.act_run)
 
         view_menu = self.menuBar().addMenu("&View")
@@ -203,7 +209,8 @@ class MainWindow(QMainWindow):
         for act in (self.act_new, self.act_open, self.act_save, None, self.act_undo,
                     self.act_redo, None, self.act_frame,
                     self.act_node, self.act_section, self.act_element, self.act_load,
-                    self.act_delete, None, self.act_check, self.act_export, self.act_run):
+                    self.act_delete, None, self.act_check, self.act_export, self.act_settings,
+                    self.act_run):
             tb.addSeparator() if act is None else tb.addAction(act)
 
         # Second row: grid and view controls
@@ -442,7 +449,8 @@ class MainWindow(QMainWindow):
             sup = "  [support]" if obj.is_supported else ""
             return f"{obj.tag}: ({obj.x:g}, {obj.y:g}, {obj.z:g}){sup}"
         if key == "sections":
-            return f"{obj.tag}: {obj.name}"
+            kind = f"  (fiber, {obj.shape})" if isinstance(obj, FiberSection) else ""
+            return f"{obj.tag}: {obj.name}{kind}"
         if key == "elements":
             return f"{obj.tag}: {obj.node_i} -> {obj.node_j}  (sec {obj.section})"
         if key == "loads":
@@ -894,6 +902,35 @@ class MainWindow(QMainWindow):
         self.model_changed()
         self.select("sections", section.tag)
 
+    def add_fiber_section(self):
+        """A nonlinear fiber section; its sizes and materials are edited in Properties."""
+        shape, ok = QInputDialog.getItem(self, "Add fiber section", "Shape:",
+                                         list(FIBER_SHAPES), 0, False)
+        if not ok:
+            return
+        if shape == "RC rectangle":
+            section = self.model.add_fiber_section(
+                name="RC column", shape=shape, d=0.5, b=0.5, cover=0.05, bars=4,
+                bar_area=4.9e-4, fy=4.2e5, fc=3.0e4)
+        else:
+            section = self.model.add_fiber_section(name="Steel I", shape=shape)
+        self.model_changed()
+        self.select("sections", section.tag)
+        self._print(f"Added fiber section {section.tag} ({shape}). Set its sizes and "
+                    "materials in Properties, assign it to members, then choose "
+                    "Analysis > Analysis settings > Pushover.")
+
+    def edit_analysis_settings(self):
+        dlg = AnalysisSettingsDialog(self.model, self)
+        if dlg.exec():
+            self.model.analysis = dlg.settings()
+            self.model_changed(keep_selection=True)
+            a = self.model.analysis
+            self._print(f"Analysis: {a.kind}" + (
+                f", push in {a.direction} to {a.target_displacement:g} in "
+                f"{a.pushover_steps} steps" if a.kind == "Pushover" else
+                f", {a.load_steps} load step(s)"))
+
     def add_element(self):
         if len(self.model.nodes) < 2:
             QMessageBox.information(self, "Add element", "Add at least two nodes first.")
@@ -1068,12 +1105,18 @@ class MainWindow(QMainWindow):
             self._print(result.stdout.rstrip())
         if result.stderr:
             self._print(result.stderr.rstrip())
-        if result.ok:
+        pushover = (result.results or {}).get("pushover")
+        if result.ok or (pushover and pushover.get("steps_done")):
             self.results = result.results
             self.viewport.draw(self.model, self.selected_items(), self.results)
-        else:
+        if pushover:   # show the curve, also when the push stopped early
+            self._pushover_window = PushoverDialog(pushover, self.model.units, self)
+            self._pushover_window.show()
+        if not result.ok:
             QMessageBox.warning(self, "Run analysis",
-                                "The analysis did not finish. See the Output panel.")
+                                "The analysis did not finish. See the Output panel."
+                                + ("\nThe pushover curve shows the steps that did." if
+                                   pushover and pushover.get("steps_done") else ""))
 
     # ------------------------------------------------------------ files
     def _confirm_discard(self):

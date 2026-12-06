@@ -10,7 +10,7 @@ from datetime import date
 from typing import Dict, Tuple
 
 from .. import __version__
-from ..core.model import TRANSF_TYPES, Element, Model
+from ..core.model import TRANSF_TYPES, Element, FiberSection, Model
 
 Vec = Tuple[float, float, float]
 
@@ -34,6 +34,42 @@ def vecxz_for(model: Model, element: Element) -> Vec:
     if horizontal <= 1e-9 * length:
         return (1.0, 0.0, 0.0)
     return (round(-dy / horizontal, 12) + 0.0, round(dx / horizontal, 12) + 0.0, 0.0)
+
+
+def control_node(model: Model) -> int:
+    """Pushover control node: the one chosen, else the highest (lowest tag first)."""
+    chosen = model.analysis.control_node
+    if chosen in model.nodes:
+        return chosen
+    return max(model.nodes.values(), key=lambda n: (n.z, -n.tag)).tag
+
+
+def _fiber_section(w, s: FiberSection) -> None:
+    """Write the materials, fibers and integration of one fiber section."""
+    steel, concrete = 1000 + s.tag, 2000 + s.tag
+    d2, b2 = s.d / 2, s.b / 2
+    w(f"# {s.tag}: {s.name} - fiber section, {s.shape}")
+    w(f"ops.uniaxialMaterial('Steel02', {steel}, {_num(s.fy)}, {_num(s.E)}, "
+      f"{_num(s.hardening)}, 20.0, 0.925, 0.15)")
+    if s.shape == "RC rectangle":
+        w(f"ops.uniaxialMaterial('Concrete01', {concrete}, {_num(-s.fc)}, -0.002, "
+          f"{_num(-0.2 * s.fc)}, -0.0035)")
+    w(f"ops.section('Fiber', {s.tag}, '-GJ', {_num(s.G * s.torsion_constant())})")
+    if s.shape == "Steel I":
+        web = d2 - s.tf
+        w("# patch('rect', material, fibers along y, fibers along z, yI, zI, yJ, zJ)")
+        w(f"ops.patch('rect', {steel}, 4, 12, {_num(web)}, {_num(-b2)}, {_num(d2)}, {_num(b2)})")
+        w(f"ops.patch('rect', {steel}, 16, 2, {_num(-web)}, {_num(-s.tw / 2)}, "
+          f"{_num(web)}, {_num(s.tw / 2)})")
+        w(f"ops.patch('rect', {steel}, 4, 12, {_num(-d2)}, {_num(-b2)}, {_num(-web)}, {_num(b2)})")
+    else:
+        y, z = d2 - s.cover, b2 - s.cover
+        w(f"ops.patch('rect', {concrete}, 16, 8, {_num(-d2)}, {_num(-b2)}, {_num(d2)}, {_num(b2)})")
+        w("# layer('straight', material, bars, bar area, yStart, zStart, yEnd, zEnd)")
+        for yy in (y, -y):
+            w(f"ops.layer('straight', {steel}, {s.bars}, {_num(s.bar_area)}, "
+              f"{_num(yy)}, {_num(-z)}, {_num(yy)}, {_num(z)})")
+    w(f"ops.beamIntegration('Lobatto', {s.tag}, {s.tag}, 5)")
 
 
 def _element_is_valid(model: Model, e: Element) -> bool:
@@ -104,6 +140,9 @@ def generate_script(model: Model, strict: bool = True) -> str:
     w("")
     w("# ------------------------------------------------------------- sections")
     for s in sorted(model.sections.values(), key=lambda s: s.tag):
+        if isinstance(s, FiberSection):
+            _fiber_section(w, s)
+            continue
         w(f"# {s.tag}: {s.name}")
         w(f"sec{s.tag} = dict(E={_num(s.E)}, G={_num(s.G)}, A={_num(s.A)}, "
           f"J={_num(s.J)}, Iy={_num(s.Iy)}, Iz={_num(s.Iz)})")
@@ -115,31 +154,96 @@ def generate_script(model: Model, strict: bool = True) -> str:
     w("    ops.element('elasticBeamColumn', tag, i, j,")
     w("                s['A'], s['E'], s['G'], s['J'], s['Iy'], s['Iz'], transf)")
     w("")
+    if any(isinstance(model.sections[e.section], FiberSection) for e in elements):
+        w("# Members with a fiber section are nonlinear:")
+        w("# forceBeamColumn(tag, iNode, jNode, transfTag, integrationTag)")
     for e in elements:
-        w(f"beam_column({e.tag}, {e.node_i}, {e.node_j}, sec{e.section}, {element_transf[e.tag]})")
+        if isinstance(model.sections[e.section], FiberSection):
+            w(f"ops.element('forceBeamColumn', {e.tag}, {e.node_i}, {e.node_j}, "
+              f"{element_transf[e.tag]}, {e.section})")
+        else:
+            w(f"beam_column({e.tag}, {e.node_i}, {e.node_j}, sec{e.section}, "
+              f"{element_transf[e.tag]})")
 
+    loads = [l for l in sorted(model.loads.values(), key=lambda l: l.tag) if l.node in model.nodes]
+    a = model.analysis
     w("")
     w("# ---------------------------------------------------------------- loads")
     w("ops.timeSeries('Linear', 1)")
     w("ops.pattern('Plain', 1, 1)")
     w("# load(node, Fx, Fy, Fz, Mx, My, Mz)")
-    for l in sorted(model.loads.values(), key=lambda l: l.tag):
-        if l.node not in model.nodes:
-            continue
+    pushover = a.kind == "Pushover"
+    if pushover:
+        w("# Pushover: this pattern holds the vertical loads (and moments) only;")
+        w("# the horizontal loads give the shape of the push below.")
+    for l in loads:
+        values = list(l.values)
+        if pushover:
+            values[0] = values[1] = 0.0
+            if not any(values):
+                continue
         w(f"# load {l.tag}")
-        w(f"ops.load({l.node}, {', '.join(_num(v) for v in l.values)})")
+        w(f"ops.load({l.node}, {', '.join(_num(v) for v in values)})")
 
-    steps = max(int(model.analysis.load_steps), 1)
     w("")
-    w("# ------------------------------------------------------- static analysis")
+    w("# ------------------------------------------------------------- analysis")
     w("ops.constraints('Transformation')")
     w("ops.numberer('RCM')")
     w("ops.system('BandGeneral')")
-    w("ops.test('NormDispIncr', 1.0e-8, 20)")
+    w("ops.test('NormDispIncr', 1.0e-8, 50)")
     w("ops.algorithm('Newton')")
-    w(f"ops.integrator('LoadControl', {_num(1.0 / steps)})")
-    w("ops.analysis('Static')")
-    w(f"ok = ops.analyze({steps})")
+    if not pushover:
+        steps = max(int(a.load_steps), 1)
+        w(f"ops.integrator('LoadControl', {_num(1.0 / steps)})")
+        w("ops.analysis('Static')")
+        w(f"ok = ops.analyze({steps})")
+        w("pushover = None")
+    else:
+        dof = 1 if a.direction == "X" else 2
+        node = control_node(model)
+        steps = max(int(a.pushover_steps), 1)
+        index = dof - 1
+        lateral = [l for l in loads if l.values[index]]
+        w("# 1. vertical loads, in 10 steps, then held constant")
+        w("ops.integrator('LoadControl', 0.1)")
+        w("ops.analysis('Static')")
+        w("ok = ops.analyze(10)")
+        w("ops.loadConst('-time', 0.0)")
+        w("")
+        w(f"# 2. push node {node} in {a.direction} to {_num(a.target_displacement)} "
+          f"in {steps} steps")
+        w("ops.timeSeries('Linear', 2)")
+        w("ops.pattern('Plain', 2, 2)")
+        if lateral:
+            w(f"# in proportion to the {a.direction} loads")
+            for l in lateral:
+                v = [0.0] * 6
+                v[index] = l.values[index]
+                w(f"ops.load({l.node}, {', '.join(_num(x) for x in v)})")
+        else:
+            w("# no horizontal loads in the model: push the control node alone")
+            v = [0.0] * 6
+            v[index] = 1.0
+            w(f"ops.load({node}, {', '.join(_num(x) for x in v)})")
+        w(f"control, dof, steps = {node}, {dof}, {steps}")
+        w(f"ops.integrator('DisplacementControl', control, dof, "
+          f"{_num(a.target_displacement / steps)})")
+        w("pushover = {'node': control, 'direction': '" + a.direction + "', "
+          "'displacement': [0.0], 'base_shear': [0.0], 'steps_done': 0, 'steps': steps}")
+        w("for step in range(steps if ok == 0 else 0):")
+        w("    ok = ops.analyze(1)")
+        w("    if ok != 0:  # try again with a more robust algorithm")
+        w("        ops.algorithm('ModifiedNewton', '-initial')")
+        w("        ok = ops.analyze(1)")
+        w("        ops.algorithm('Newton')")
+        w("    if ok != 0:")
+        w("        print('Pushover stopped at step', step + 1, 'of', steps)")
+        w("        break")
+        w("    ops.reactions()")
+        w("    pushover['displacement'].append(ops.nodeDisp(control, dof))")
+        w("    pushover['base_shear'].append(-sum(ops.nodeReaction(t, dof)")
+        w("                                       for t in ops.getFixedNodes()))")
+        w("    pushover['steps_done'] = step + 1")
 
     w("")
     w("# -------------------------------------------------------------- results")
@@ -148,6 +252,7 @@ def generate_script(model: Model, strict: bool = True) -> str:
     w("    'ok': ok == 0,")
     w("    'displacements': {str(t): ops.nodeDisp(t) for t in ops.getNodeTags()},")
     w("    'reactions': {str(t): ops.nodeReaction(t) for t in ops.getFixedNodes()},")
+    w("    'pushover': pushover,")
     w("}")
     w("out = Path(__file__).with_name(Path(__file__).stem + '_results.json')")
     w("out.write_text(json.dumps(results, indent=2))")
@@ -157,6 +262,9 @@ def generate_script(model: Model, strict: bool = True) -> str:
     w("print('Analysis', 'succeeded' if ok == 0 else 'FAILED')")
     w("print('Largest translation at node', max_node, ':',")
     w("      [round(u, 6) for u in results['displacements'][max_node][:3]])")
+    w("if pushover:")
+    w("    print('Pushover: largest base shear', round(max(pushover['base_shear'], key=abs), 3),")
+    w("          'at', pushover['steps_done'], 'of', pushover['steps'], 'steps')")
     w("print('Results written to', out)")
     w("")
     return "\n".join(out)
