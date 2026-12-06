@@ -31,6 +31,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import List, Tuple
 
+from .subproc import no_window, python_executable
 from .grid import GridSystem
 from .model import INTEGRATIONS, TRANSF_TYPES, Element, ImportedFiberSection, Model
 
@@ -146,8 +147,9 @@ def record_script(path, timeout: float = 60) -> dict:
         # a copy, so files the script writes next to itself land in the temp folder
         copy = Path(tmp) / path.name
         copy.write_bytes(path.read_bytes())
-        proc = subprocess.run([sys.executable, str(runner), str(copy), str(out)],
-                              cwd=path.parent, capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run([python_executable(), str(runner), str(copy), str(out)],
+                              cwd=path.parent, capture_output=True, text=True, timeout=timeout,
+                              **no_window())
         if not out.exists():
             raise RuntimeError("The script could not be read:\n" + (proc.stderr or proc.stdout)[-2000:])
         return json.loads(out.read_text(encoding="utf-8"))

@@ -101,6 +101,11 @@ python -m opensees_gui                                     # start with an empty
 python -m opensees_gui examples/three_story_frame.osg.json # open a sample project
 ```
 
+On Windows, no console window stays open next to the app: you can also double-click
+`start_opensees_gui.pyw` in the project folder, or run `opensees-gui` after installing.
+Analyses and script imports run in a separate Python process in the background,
+without a window of their own.
+
 **Quick start:** **Model → Generate 3D frame**, then **Analysis → Run** (F5), then
 **File → Export OpenSeesPy script** (Ctrl+E). To see everything at once, open the
 [all-in-one example](#all-in-one-example).

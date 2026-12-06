@@ -2,10 +2,11 @@
 
 import json
 import subprocess
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
+
+from .core.subproc import no_window, python_executable
 
 
 @dataclass
@@ -24,8 +25,9 @@ def run_script(script_path, timeout: float = 600) -> RunResult:
     if results_path.exists():
         results_path.unlink()
     proc = subprocess.run(
-        [sys.executable, str(script_path)],
+        [python_executable(), str(script_path)],
         cwd=script_path.parent, capture_output=True, text=True, timeout=timeout,
+        **no_window(),
     )
     results = None
     if results_path.exists():

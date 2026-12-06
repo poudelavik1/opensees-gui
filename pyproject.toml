@@ -20,7 +20,8 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=7"]
 
-[project.scripts]
+[project.gui-scripts]
+# a GUI launcher: on Windows it starts without a console window
 opensees-gui = "opensees_gui.gui.app:main"
 
 [tool.setuptools.dynamic]
