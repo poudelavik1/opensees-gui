@@ -213,7 +213,7 @@ not depend on the app's own code:
 | Fiber members | Elastic range against PL³/3EI; steel pushover levels off at the plastic moment fy·Z/L; RC column reaches its bending capacity |
 | Pushover | Base shear equals the sum of the support reactions; gravity still carried |
 | Time history | Period against 2π√(m/k); sudden ground acceleration gives exactly 2× the static displacement (and 1.855× with 5% damping); the whole response to the sample record matches a separate single-degree-of-freedom Newmark solution step by step |
-| Modal | Periods, mass ratios and mode shapes of a two-mass cantilever against a separate numpy eigen solution; for a 3D building, periods and the X, Y, Z and twisting mass ratios equal OpenSees' own `modalProperties` |
+| Modal | Two-storey shear building against the hand formulas (periods, mass share ½ + 1/√5, golden-ratio mode shape); a two-mass cantilever against a separate numpy eigen solution; a 3D building against OpenSees' own `modalProperties`; all modes add up to 100% of the mass; mode shapes are mass-orthogonal; the first period agrees with Rayleigh's method from a static run |
 | Imports | An `.e2k` model exported to a script and imported back gives identical results; a 2D script matches running it in OpenSees directly |
 
 ### Importing an OpenSeesPy script

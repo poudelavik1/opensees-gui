@@ -90,3 +90,74 @@ def test_modal_needs_mass():
     assert any("needs mass" in p for p in m.validate())
     b.mass = 5.0
     assert m.validate() == []
+
+
+def test_shear_building_matches_hand_formulas(tmp_path):
+    """Two storeys, rigid beams, fixed columns: w^2 = (k/m)(3 -/+ sqrt5)/2, the first
+    mode moves 1/2 + 1/sqrt5 of the mass and its shape ratio is the golden ratio phi.
+    (Shape [1, phi]: share = (1 + phi)^2 / (2 (1 + phi^2)) = 1/2 + 1/sqrt5 = 0.9472.)"""
+    import math
+    h, I, mass, span = 3.0, 1.0e-4, 20.0, 5.0
+    m = Model()
+    nodes = {}
+    for x in (0.0, span):
+        nodes[x, 0] = m.add_node(x, 0, 0, (1,) * 6)
+        for k in (1, 2):
+            nodes[x, k] = m.add_node(x, 0, k * h)
+            nodes[x, k].mass = mass / 2
+    col = m.add_section(E=E, G=G, A=100.0, Iy=I, Iz=100 * I, J=1.0)
+    beam = m.add_section(E=E, G=G, A=100.0, Iy=1.0, Iz=1.0e4, J=1.0)
+    for x in (0.0, span):
+        for k in (1, 2):
+            m.add_element(nodes[x, k - 1].tag, nodes[x, k].tag, col.tag)
+    for k in (1, 2):
+        m.add_element(nodes[0.0, k].tag, nodes[span, k].tag, beam.tag)
+    m.analysis.kind, m.analysis.n_modes, m.analysis.masses_from_loads = "Modal", 4, False
+    x_modes = [md for md in run(m, tmp_path)["modes"] if md["mass_ratio"][0] > 0.01]
+    k_story = 2 * 12 * E * I / h ** 3
+    golden = (1 + math.sqrt(5)) / 2
+    for mode, sign in zip(x_modes, (-1, 1)):
+        w2 = k_story / mass * (3 + sign * math.sqrt(5)) / 2
+        assert mode["period"] == pytest.approx(2 * math.pi / math.sqrt(w2), rel=1e-5)
+    assert x_modes[0]["mass_ratio"][0] == pytest.approx(0.5 + 1 / math.sqrt(5), rel=1e-5)
+    shape = x_modes[0]["shape"]
+    top, first = shape[str(nodes[0.0, 2].tag)][0], shape[str(nodes[0.0, 1].tag)][0]
+    assert top / first == pytest.approx(golden, rel=1e-5)
+
+
+def test_all_modes_add_up_and_are_orthogonal(tmp_path):
+    """Every mode of a small frame: mass shares add to 100% in X, Y and Z, and the
+    mode shapes are mass-orthogonal (phi_i' M phi_j = 0)."""
+    m = build_frame(FrameParameters(bays_x=1, bays_y=1, stories=1))
+    masses = m.node_masses()
+    m.analysis.kind, m.analysis.n_modes = "Modal", 3 * len(masses)
+    modes = run(m, tmp_path)["modes"]
+    assert modes[-1]["cumulative_mass_ratio"][:3] == pytest.approx([1.0, 1.0, 1.0], rel=1e-9)
+    tags = sorted(masses)
+    phi = np.array([sum((md["shape"][str(t)] for t in tags), []) for md in modes])
+    M = np.diag(np.repeat([masses[t] for t in tags], 3))
+    gram = phi @ M @ phi.T
+    off = np.abs(gram - np.diag(np.diag(gram))).max()
+    assert off < 1e-9 * np.abs(np.diag(gram)).max()
+
+
+def test_first_period_agrees_with_rayleigh_method(tmp_path):
+    """Rayleigh's method from a separate static run (forces m*g in X) gives a period
+    slightly shorter than, and within 2% of, the first X period."""
+    import math
+    f = build_frame(FrameParameters())
+    masses = f.node_masses()
+    f.analysis.kind, f.analysis.n_modes = "Modal", 6
+    first_x = next(md for md in run(f, tmp_path)["modes"] if md["mass_ratio"][0] > 0.5)
+    s = build_frame(FrameParameters())
+    s.loads.clear()
+    for t, mm in masses.items():
+        s.add_load(t, Fx=mm * 9.81)
+    script = tmp_path / "static.py"
+    script.write_text(generate_script(s), encoding="utf-8")
+    d = run_script(script).results["displacements"]
+    u = np.array([d[str(t)][0] for t in sorted(masses)])
+    mv = np.array([masses[t] for t in sorted(masses)])
+    t_rayleigh = 2 * math.pi / math.sqrt(9.81 * (mv * u).sum() / (mv * u * u).sum())
+    assert t_rayleigh <= first_x["period"]
+    assert t_rayleigh == pytest.approx(first_x["period"], rel=0.02)
