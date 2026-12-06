@@ -44,6 +44,8 @@ nothing is hidden or locked in.
 **Code and analysis**
 - **Live code panel**: the OpenSeesPy script updates as you build. Changed lines
   flash green, and selecting an item highlights its lines
+- **Edit the script in the app**: Edit, then **Done** applies your edits to the model
+  (undoable), **Cancel** throws them away, **Execute** runs the script as written
 - Export a standalone OpenSeesPy script (Ctrl+E)
 - Run the analysis from the app (F5) and view the deformed shape
 - **Pushover analysis**: vertical loads first, then a control node is pushed sideways;
@@ -182,6 +184,29 @@ counts member loads too (half of each member's load at each end). In pushover an
 time-history analysis, horizontal (Global X / Y) member loads are left out of the
 gravity stage, like horizontal point loads.
 
+### Editing the script in the app
+
+The **OpenSeesPy code (live)** panel has four buttons:
+
+- **Edit**: the script becomes editable (cream background). Live updates pause, so your
+  typing is not overwritten when the model changes.
+- **Done**: applies the edited script to the model. Only what you changed is taken
+  over: node positions and supports, members (nodes, section, transformation), section
+  values, the loads on a node or a member, masses; added and removed nodes, members and
+  loads too. Everything else (section names, fiber shapes, member load directions, the
+  grid, analysis settings) stays, so Done on an unedited script changes nothing. It is
+  one undo step: **Ctrl+Z** goes back. If the script cannot be read, the model is left
+  unchanged and you stay in editing.
+- **Cancel**: throws the edits away and shows the live script again.
+- **Execute**: runs the script exactly as it is in the panel, edited or not, and shows
+  its output and results like Run (the deformed shape, diagrams, drifts and result
+  windows). Executing an edited script does not change the model until you press Done.
+
+How Done works: the script the app would write for the current model and your edited
+script are both read with the OpenSeesPy importer, and only their differences are
+applied. Scripts leave some things out on purpose (for example horizontal loads in a
+pushover's gravity stage); those are kept as they are.
+
 ### Undo and redo
 
 **Edit → Undo** (Ctrl+Z) reverses the last change: adding or deleting items, Properties,
@@ -301,6 +326,7 @@ not depend on the app's own code:
 | Response spectrum | One mass: u = Sa/ω² and V = m·Sa; two masses against a separate numpy calculation with SRSS and CQC; every mode of a 3D building against OpenSees' own `responseSpectrumAnalysis`; a spectrum built from the sample record (by a separate solver) reproduces the time-history peak; doubling the spectrum doubles the results; a spectrum file equals the design spectrum it samples; X and Y pick up their own modes |
 | Forces and drifts | Cantilever base moment P·L and constant shear; simply supported beam P·L/4 at midspan; every diagram obeys dM/dx = V; a portal with a rigid beam has column moments P·h/4 and shears P/2; a two-storey shear building's drifts equal storey shear / storey stiffness; the time-history drift envelope equals the peak and the base moment equals k·u·L; response spectrum drifts and column moments equal a separate numpy CQC calculation |
 | Member loads | Simply supported beam 5wL⁴/384EI and wL²/8; fixed-fixed wL⁴/384EI, wL²/12 and wL²/24; cantilever wL⁴/8EI, wL²/2, wL; a sloping member's reactions equal w × its length; a column under wind gives wH and wH²/2; on a 3D frame with member loads in every direction, every diagram curve ends exactly at the member's end force and all loads balance the reactions; a local load equals its global equivalent; a fiber beam matches 5wL⁴/384EI; an imported `eleLoad` gives the same results as the original script |
+| Script editing (Done) | For all five analysis types on the all-in-one example, Done on the unedited script gives back exactly the same model; editing one load, a section value or adding a member changes only that; a script without members is refused |
 | Every analysis type | Exported scripts run on their own with plain `python`, and read back with the OpenSeesPy importer |
 | Fiber import | A 3D RC column with every kind of fiber command, Concrete02 / Steel02 / MinMax, `-torsion`, local axes turned 30° and biaxial loads, analysed by the app after import, equals running the original script in OpenSees (to 6 digits, deep in the nonlinear range); a 2D steel portal in the old argument style likewise; periods from imported masses equal the original's; every analysis type exported, re-imported and run again gives identical results |
 | Live mode viewer | The background run gives exactly the regular modal results; doubling a column's stiffness shortens the period by exactly √2 when the viewer updates itself; undo brings the period back; after several quick edits the last one is shown |
@@ -433,6 +459,7 @@ Done so far:
 - [x] Member force diagrams and storey drifts
 - [x] Live mode shape viewer
 - [x] Member (distributed) loads, with curved force diagrams
+- [x] Edit, apply and execute the script in the app
 
 Next (good places to help):
 

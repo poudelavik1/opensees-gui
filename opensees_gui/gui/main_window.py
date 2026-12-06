@@ -20,6 +20,7 @@ from ..core.e2k_import import build_model, parse_e2k
 from ..core.opensees_import import import_opensees_script
 from ..core.drawing import beam_between, column_below
 from ..core.history import UndoHistory
+from ..core.script_apply import apply_script
 from ..core.model import FIBER_SHAPES, FiberSection, Model
 from ..runner import run_script
 from .analysis_dialogs import (AnalysisSettingsDialog, DriftDialog, ModalDialog,
@@ -66,6 +67,8 @@ class MainWindow(QMainWindow):
         props_dock = self._dock(self.properties, "Properties", Qt.RightDockWidgetArea)
 
         self.code_panel = CodePanel()
+        self.code_panel.apply_requested.connect(self.apply_edited_script)
+        self.code_panel.execute_requested.connect(self.execute_script)
         code_dock = self._dock(self.code_panel, "OpenSeesPy code (live)", Qt.RightDockWidgetArea)
 
         self.log = QPlainTextEdit()
@@ -1171,12 +1174,40 @@ class MainWindow(QMainWindow):
         except ValueError as exc:
             QMessageBox.warning(self, "Run analysis", str(exc))
             return
+        self._run_code(code, "_analysis", "Run analysis")
+
+    def execute_script(self, code):
+        """Code panel's Execute: run the script exactly as it is in the panel."""
+        if self.code_panel.editing:
+            self._print("Executing the edited script (the model itself is not changed "
+                        "until you press Done).")
+        self._run_code(code, "_edited", "Execute script")
+
+    def apply_edited_script(self, code):
+        """Code panel's Done: apply the edits in the script to the model."""
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            model, report = apply_script(code, self.model)
+        except Exception as exc:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, "Apply the edited script",
+                                f"The script could not be applied, so the model is "
+                                f"unchanged (you are still editing):\n\n{exc}")
+            return
+        QApplication.restoreOverrideCursor()
+        self.model = model
+        self.code_panel.finish_editing()
+        self.model_changed(keep_selection=True)   # an undo step: Ctrl+Z goes back
+        self._print("Applied the edited script to the model.\n  - " + "\n  - ".join(report))
+
+    def _run_code(self, code, suffix, title):
+        """Write a script next to the project (or in a temp folder), run it, show results."""
         if self.path:
-            script = self.path.with_name(self.path.name.split(".")[0] + "_analysis.py")
+            script = self.path.with_name(self.path.name.split(".")[0] + suffix + ".py")
         else:
             if self._temp_dir is None:
                 self._temp_dir = tempfile.TemporaryDirectory(prefix="opensees_gui_")
-            script = Path(self._temp_dir.name) / "model.py"
+            script = Path(self._temp_dir.name) / f"model{suffix}.py"
         script.write_text(code, encoding="utf-8")
         self._print(f"Running {script} ...")
         QApplication.setOverrideCursor(Qt.WaitCursor)
@@ -1184,7 +1215,7 @@ class MainWindow(QMainWindow):
             result = run_script(script)
         except Exception as exc:  # timeout, missing Python, ...
             QApplication.restoreOverrideCursor()
-            QMessageBox.critical(self, "Run analysis", str(exc))
+            QMessageBox.critical(self, title, str(exc))
             return
         QApplication.restoreOverrideCursor()
         if result.stdout:
@@ -1221,7 +1252,7 @@ class MainWindow(QMainWindow):
             self._modal_window.show()
             self._modal_window.table.selectRow(0)
         if not result.ok:
-            QMessageBox.warning(self, "Run analysis",
+            QMessageBox.warning(self, title,
                                 "The analysis did not finish. See the Output panel."
                                 + ("\nThe plot shows the steps that did finish." if
                                    partial and partial.get("steps_done") else ""))
