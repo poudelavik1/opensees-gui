@@ -11,6 +11,7 @@ from typing import Dict, Tuple
 
 from .. import __version__
 from ..core.model import TRANSF_TYPES, Element, FiberSection, ImportedFiberSection, Model
+from ..core.results import storey_pairs
 
 Vec = Tuple[float, float, float]
 
@@ -120,7 +121,8 @@ def _time_history(w, model: Model) -> None:
     w("history = {'node': control, 'direction': '" + a.direction + "', 'periods': periods,")
     w("           'time': [0.0], 'displacement': [0.0], 'base_shear': [0.0],")
     w("           'steps': steps, 'steps_done': 0, 'peak_displacement': 0.0,")
-    w("           'peak_time': 0.0, 'peak_shape': None}")
+    w("           'peak_time': 0.0, 'peak_shape': None,")
+    w("           'drift_envelope': storey_drifts(), 'peak_forces': member_forces()}")
     w("for step in range(steps if ok == 0 else 0):")
     w("    ok = ops.analyze(1, dt)")
     w("    if ok != 0:  # try again in smaller steps with a more robust algorithm")
@@ -137,9 +139,13 @@ def _time_history(w, model: Model) -> None:
     w("    history['base_shear'].append(-sum(ops.nodeReaction(t, dof)")
     w("                                      for t in ops.getFixedNodes()))")
     w("    history['steps_done'] = step + 1")
+    w("    for d, now in zip(history['drift_envelope'], storey_drifts()):   # largest so far")
+    w("        for key in ('drift_x', 'drift_y', 'ratio_x', 'ratio_y'):")
+    w("            d[key] = max(d[key], now[key])")
     w("    if abs(u) > abs(history['peak_displacement']):")
     w("        history['peak_displacement'], history['peak_time'] = u, ops.getTime()")
     w("        history['peak_shape'] = {str(t): ops.nodeDisp(t) for t in ops.getNodeTags()}")
+    w("        history['peak_forces'] = member_forces()")
     w("pushover = None")
     w("modal = None")
     w("spectrum = None")
@@ -255,6 +261,31 @@ def _response_spectrum(w, model: Model) -> None:
     w("                              for t in modal_u[used[0]]} if used else {},")
     w("            'curve': [(T / 20, spectral_acceleration(T / 20) * scale) for T in range(0, 81)]}")
     w("spectrum['node_displacement'] = spectrum['displacements'][str(control)][direction] if used else 0.0")
+    w("")
+    w("# member forces and storey drifts of each mode (OpenSees applies one mode's")
+    w("# spectral displacements at a time), then combined the same way")
+    w("periods = sorted({md['period'] for md in modal['modes'] if md['period'] > 0})")
+    w("times = [0.0] + periods + [2 * periods[-1] + 10.0] if periods else [0.0, 1.0]")
+    w("ops.timeSeries('Path', 900, '-time', *times,")
+    w("               '-values', *[spectral_acceleration(T) * scale for T in times])")
+    w("ops.constraints('Transformation'); ops.numberer('RCM'); ops.system('BandGeneral')")
+    w("ops.test('NormDispIncr', 1.0e-8, 10); ops.algorithm('Linear')")
+    w("ops.integrator('LoadControl', 0.0); ops.analysis('Static')")
+    w("ops.modalProperties()")
+    w("mode_forces, mode_drifts = [], []")
+    w("for k in range(1, len(modal['modes']) + 1):")
+    w("    ops.responseSpectrumAnalysis(900, direction + 1, '-mode', k)")
+    w("    mode_forces.append(member_forces())")
+    w("    mode_drifts.append([[[ops.nodeDisp(t)[d] - ops.nodeDisp(b)[d] for d in (0, 1)]")
+    w("                         for t, b in pairs] for _, _, pairs in storeys])")
+    w("spectrum['member_forces'] = {e: [combine([mf[e][c] for mf in mode_forces]) for c in range(12)]")
+    w("                             for e in mode_forces[0]} if mode_forces else {}")
+    w("spectrum['drifts'] = []")
+    w("for s, (name, h, pairs) in enumerate(storeys):")
+    w("    dx = max(combine([md[s][p][0] for md in mode_drifts]) for p in range(len(pairs)))")
+    w("    dy = max(combine([md[s][p][1] for md in mode_drifts]) for p in range(len(pairs)))")
+    w("    spectrum['drifts'].append({'story': name, 'height': h, 'drift_x': dx, 'drift_y': dy,")
+    w("                               'ratio_x': dx / h, 'ratio_y': dy / h})")
 
 
 def _imported_fiber_section(w, s: ImportedFiberSection, written: set) -> None:
@@ -280,6 +311,29 @@ def _arg(v) -> str:
     if isinstance(v, float):
         return _num(v)
     return repr(str(v))
+
+
+def _result_helpers(w, model: Model) -> None:
+    """Storey drift and member force helpers used after the analysis."""
+    w("")
+    w("# ------------------------------------------------ storey drifts, member forces")
+    w("# each storey: (name, height, [(node on it, node directly below), ...])")
+    w("storeys = [")
+    for name, _, height, pairs in storey_pairs(model):
+        w(f"    ({name!r}, {_num(height)}, {pairs!r}),")
+    w("]")
+    w("def storey_drifts(disp=ops.nodeDisp):")
+    w("    \"\"\"Largest drift between stacked nodes on each storey, in X and Y.\"\"\"")
+    w("    out = []")
+    w("    for name, h, pairs in storeys:")
+    w("        dx = max(abs(disp(t)[0] - disp(b)[0]) for t, b in pairs)")
+    w("        dy = max(abs(disp(t)[1] - disp(b)[1]) for t, b in pairs)")
+    w("        out.append({'story': name, 'height': h, 'drift_x': dx, 'drift_y': dy,")
+    w("                    'ratio_x': dx / h, 'ratio_y': dy / h})")
+    w("    return out")
+    w("def member_forces():")
+    w("    \"\"\"End forces of every member in local axes: N Vy Vz T My Mz at i, then at j.\"\"\"")
+    w("    return {str(t): list(ops.eleResponse(t, 'localForce')) for t in ops.getEleTags()}")
 
 
 def _element_is_valid(model: Model, e: Element) -> bool:
@@ -415,6 +469,7 @@ def generate_script(model: Model, strict: bool = True) -> str:
         w(f"# load {l.tag}")
         w(f"ops.load({l.node}, {', '.join(_num(v) for v in values)})")
 
+    _result_helpers(w, model)
     w("")
     w("# ------------------------------------------------------------- analysis")
     w("ops.constraints('Transformation')")
@@ -505,6 +560,16 @@ def generate_script(model: Model, strict: bool = True) -> str:
     w("")
     w("# -------------------------------------------------------------- results")
     w("ops.reactions()")
+    w("if spectrum:")
+    w("    drifts, forces = spectrum['drifts'], spectrum['member_forces']")
+    w("    forces_note = 'combined over the modes (no sign)'")
+    w("elif history:")
+    w("    drifts, forces = history['drift_envelope'], history['peak_forces']")
+    w("    forces_note = f\"at the peak response, t = {history['peak_time']:.3f} s\"")
+    w("elif modal:")
+    w("    drifts = forces = forces_note = None")
+    w("else:")
+    w("    drifts, forces, forces_note = storey_drifts(), member_forces(), 'final state'")
     w("results = {")
     w("    'ok': ok == 0,")
     w("    # time history: the deformed shape at the largest response")
@@ -518,6 +583,10 @@ def generate_script(model: Model, strict: bool = True) -> str:
     w("    'time_history': history,")
     w("    'modal': modal,")
     w("    'spectrum': spectrum,")
+    w("    'drifts': drifts,          # time history: the largest values during the shaking")
+    w("    'member_forces': forces,")
+    w("    'forces_note': forces_note,")
+    w("    'forces_signed': not spectrum,   # combined spectrum values have no sign")
     w("}")
     w("out = Path(__file__).with_name(Path(__file__).stem + '_results.json')")
     w("out.write_text(json.dumps(results, indent=2))")
@@ -543,6 +612,10 @@ def generate_script(model: Model, strict: bool = True) -> str:
     w("if pushover:")
     w("    print('Pushover: largest base shear', round(max(pushover['base_shear'], key=abs), 3),")
     w("          'at', pushover['steps_done'], 'of', pushover['steps'], 'steps')")
+    w("if drifts:")
+    w("    worst = max(drifts, key=lambda d: max(d['ratio_x'], d['ratio_y']))")
+    w("    print('Largest storey drift ratio', round(max(worst['ratio_x'], worst['ratio_y']), 6),")
+    w("          'at', worst['story'])")
     w("print('Results written to', out)")
     w("")
     return "\n".join(out)

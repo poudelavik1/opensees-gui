@@ -2,7 +2,8 @@
 
 import csv
 
-from PySide6.QtCharts import QChart, QChartView, QLineSeries, QScatterSeries, QValueAxis
+from PySide6.QtCharts import (QBarCategoryAxis, QBarSet, QChart, QChartView,
+                              QHorizontalBarSeries, QLineSeries, QScatterSeries, QValueAxis)
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
@@ -613,3 +614,90 @@ class SpectrumDialog(QDialog):
             out.writerow([])
             out.writerow(["combined (" + self.spectrum["combination"] + ")", "", "", "",
                           self.spectrum["base_shear"], self.spectrum["node_displacement"]])
+
+
+class DriftDialog(QDialog):
+    """Storey drifts: a table and a bar chart of the drift ratios in X and Y."""
+
+    def __init__(self, drifts: list, note: str = "", units: str = "kN, m", parent=None):
+        super().__init__(parent)
+        self.drifts = drifts
+        length = (units.split(",") + ["", ""])[1].strip()
+        self.setWindowTitle("Storey drifts")
+        rows = list(reversed(drifts))                 # top storey first
+        table = QTableWidget(len(rows), 6)
+        table.setHorizontalHeaderLabels(["Storey", f"Height ({length})", f"Drift X ({length})",
+                                         "Ratio X", f"Drift Y ({length})", "Ratio Y"])
+        table.verticalHeader().setVisible(False)
+        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        worst = max((max(d["ratio_x"], d["ratio_y"]) for d in drifts), default=0.0)
+        noise = 1e-9 * worst                          # rounding noise shows as 0
+
+        def ratio(v):
+            return "0" if v <= noise else f"{v:.5f}  (1/{1 / v:.0f})"
+
+        def drift(v, r):
+            return "0" if r <= noise else f"{v:.4g}"
+        for r, d in enumerate(rows):
+            values = [d["story"], f"{d['height']:.4g}", drift(d["drift_x"], d["ratio_x"]),
+                      ratio(d["ratio_x"]), drift(d["drift_y"], d["ratio_y"]), ratio(d["ratio_y"])]
+            for c, v in enumerate(values):
+                item = QTableWidgetItem(v)
+                item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                if c in (3, 5) and worst > 0 and d["ratio_x" if c == 3 else "ratio_y"] == worst:
+                    item.setBackground(QColor("#fde2e1"))
+                table.setItem(r, c, item)
+        self.table = table
+
+        bars = QHorizontalBarSeries()
+        for key, label, color in (("ratio_x", "X", "#1f6fb5"), ("ratio_y", "Y", "#e4572e")):
+            s = QBarSet(label)
+            s.setColor(QColor(color))
+            for d in drifts:
+                s.append(d[key])
+            bars.append(s)
+        chart = QChart()
+        chart.addSeries(bars)
+        chart.setTitle("Storey drift ratio (drift / storey height)")
+        names = QBarCategoryAxis()
+        names.append([d["story"] for d in drifts])
+        values = QValueAxis()
+        values.setRange(0, (worst or 1e-3) * 1.15)
+        values.setLabelFormat("%.4f")
+        chart.addAxis(names, Qt.AlignLeft)
+        chart.addAxis(values, Qt.AlignBottom)
+        bars.attachAxis(names)
+        bars.attachAxis(values)
+        view = QChartView(chart)
+        view.setRenderHint(QPainter.Antialiasing)
+
+        from ..core.results import drift_summary
+        summary = QLabel(f"<b>{drift_summary(drifts)}</b> " + (f"Values: {note}." if note else "")
+                         + " Drift = the largest difference in movement between a node and "
+                         "the node directly below it.")
+        summary.setWordWrap(True)
+        save = QPushButton("Save as CSV...")
+        save.clicked.connect(self.save_csv)
+        close = QPushButton("Close")
+        close.clicked.connect(self.accept)
+        row = QHBoxLayout()
+        row.addWidget(summary, 1)
+        row.addWidget(save)
+        row.addWidget(close)
+        layout = QVBoxLayout(self)
+        layout.addWidget(view, 3)
+        layout.addWidget(table, 2)
+        layout.addLayout(row)
+        self.resize(760, 620)
+
+    def save_csv(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Save storey drifts", "storey_drifts.csv",
+                                              "CSV (*.csv)")
+        if path:
+            with open(path, "w", newline="", encoding="utf-8") as f:
+                out = csv.writer(f)
+                out.writerow(["storey", "height", "drift_x", "ratio_x", "drift_y", "ratio_y"])
+                for d in self.drifts:
+                    out.writerow([d["story"], d["height"], d["drift_x"], d["ratio_x"],
+                                  d["drift_y"], d["ratio_y"]])

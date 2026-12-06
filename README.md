@@ -53,6 +53,9 @@ nothing is hidden or locked in.
   share of the mass each mode moves in X, Y, Z and in twisting about Z
 - **Response spectrum analysis**: a design spectrum (SDS, SD1, TL) or a spectrum file;
   modal responses combined by CQC or SRSS; base shear and displacements
+- **Member force diagrams** (N, Vy, Vz, T, My, Mz) drawn on the 3D model, and **storey
+  drifts** (table and chart), for static, pushover, time-history and response spectrum
+  analysis
 - Results verified against hand formulas, equilibrium and an independent time
   integration (see [How the results are checked](#how-the-results-are-checked))
 
@@ -219,6 +222,7 @@ not depend on the app's own code:
 | Time history | Period against 2π√(m/k); sudden ground acceleration gives exactly 2× the static displacement (and 1.855× with 5% damping); the whole response to the sample record matches a separate single-degree-of-freedom Newmark solution step by step |
 | Modal | Two-storey shear building against the hand formulas (periods, mass share ½ + 1/√5, golden-ratio mode shape); a two-mass cantilever against a separate numpy eigen solution; a 3D building against OpenSees' own `modalProperties`; all modes add up to 100% of the mass; mode shapes are mass-orthogonal; the first period agrees with Rayleigh's method from a static run |
 | Response spectrum | One mass: u = Sa/ω² and V = m·Sa; two masses against a separate numpy calculation with SRSS and CQC; every mode of a 3D building against OpenSees' own `responseSpectrumAnalysis`; a spectrum built from the sample record (by a separate solver) reproduces the time-history peak; doubling the spectrum doubles the results; a spectrum file equals the design spectrum it samples; X and Y pick up their own modes |
+| Forces and drifts | Cantilever base moment P·L and constant shear; simply supported beam P·L/4 at midspan; every diagram obeys dM/dx = V; a portal with a rigid beam has column moments P·h/4 and shears P/2; a two-storey shear building's drifts equal storey shear / storey stiffness; the time-history drift envelope equals the peak and the base moment equals k·u·L; response spectrum drifts and column moments equal a separate numpy CQC calculation |
 | Every analysis type | Exported scripts run on their own with plain `python`, and read back with the OpenSeesPy importer |
 | Fiber import | A 3D RC column with every kind of fiber command, Concrete02 / Steel02 / MinMax, `-torsion`, local axes turned 30° and biaxial loads, analysed by the app after import, equals running the original script in OpenSees (to 6 digits, deep in the nonlinear range); a 2D steel portal in the old argument style likewise; periods from imported masses equal the original's; every analysis type exported, re-imported and run again gives identical results |
 | Imports | An `.e2k` model exported to a script and imported back gives identical results; a 2D script matches running it in OpenSees directly |
@@ -240,6 +244,27 @@ not depend on the app's own code:
    on it, a table per mode (period, Sa, mass share, base shear, displacement) and the
    combined base shear and displacement; it can be saved as CSV. The 3D view shows the
    combined displacements. Combined values have no sign.
+
+### Member forces and storey drifts
+
+After a static, pushover, time-history or response spectrum run:
+
+- **Show:** (main toolbar) switches the 3D view from the deformed shape to a force
+  diagram: axial force N, shears Vy and Vz, torsion T, bending moments My and Mz. Each
+  diagram is drawn along the member, sideways in the plane it acts in, blue for positive
+  and red for negative (tension and sagging positive), with the largest values labelled.
+  Internal forces follow from the members' end forces: with nodal loads only, shear and
+  axial force are constant along a member and moments vary linearly.
+- **Analysis → Storey drifts** (toolbar: *Storey drifts*): for each storey, the largest
+  difference in movement in X and Y between a node and the node directly below it, and
+  the drift ratio (drift / storey height, also shown as 1/n), as a table and a bar chart,
+  with CSV export. The largest ratio is named in the Output panel after every run.
+
+Which state they describe: static and pushover show the final state. Time history shows
+the forces at the moment of the peak response and the **largest drifts during the
+shaking** (envelope). Response spectrum combines each mode's forces and drifts (applied
+mode by mode by OpenSees' own `responseSpectrumAnalysis`) with CQC or SRSS; those values
+have no sign and are drawn as magnitudes.
 
 ### Importing an OpenSeesPy script
 
@@ -322,10 +347,11 @@ Done so far:
 - [x] Modal analysis: periods, animated mode shapes, modal participation
 - [x] Response spectrum analysis (design spectrum or file, CQC / SRSS)
 - [x] Import fiber (nonlinear) members and masses from OpenSeesPy scripts
+- [x] Member force diagrams and storey drifts
 
 Next (good places to help):
 
-- [ ] Storey drifts and member force diagrams
+- [ ] Element (distributed) loads on members, without lumping
 - [ ] Distributed (element) loads and load combinations
 - [ ] Rigid diaphragms and end releases (also for the .e2k import)
 - [ ] More fiber shapes and materials (confined concrete, Concrete02, circular sections)

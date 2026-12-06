@@ -22,8 +22,9 @@ from ..core.drawing import beam_between, column_below
 from ..core.history import UndoHistory
 from ..core.model import FIBER_SHAPES, FiberSection, Model
 from ..runner import run_script
-from .analysis_dialogs import (AnalysisSettingsDialog, ModalDialog, PushoverDialog,
-                               SpectrumDialog, TimeHistoryDialog)
+from .analysis_dialogs import (AnalysisSettingsDialog, DriftDialog, ModalDialog,
+                               PushoverDialog, SpectrumDialog, TimeHistoryDialog)
+from ..core.results import COMPONENTS, drift_summary
 from .code_panel import CodePanel
 from .dialogs import (AddElementDialog, AddNodeDialog, FrameGeneratorDialog,
                       ImportPatternsDialog)
@@ -176,8 +177,11 @@ class MainWindow(QMainWindow):
                               tip="Static, pushover, time-history, modal or response "
                                   "spectrum analysis")
         self.act_run = a("&Run analysis", self.run_analysis, "F5")
+        self.act_drifts = a("Storey &drifts...", self.show_drifts, tip="Drift of each storey")
         analysis_menu.addAction(self.act_settings)
         analysis_menu.addAction(self.act_run)
+        analysis_menu.addSeparator()
+        analysis_menu.addAction(self.act_drifts)
 
         view_menu = self.menuBar().addMenu("&View")
         view_menu.addAction(a("&Reset camera", self.viewport.reset_camera, "R"))
@@ -214,6 +218,15 @@ class MainWindow(QMainWindow):
                     self.act_delete, None, self.act_check, self.act_export, self.act_settings,
                     self.act_run):
             tb.addSeparator() if act is None else tb.addAction(act)
+        # what the 3D view shows after an analysis
+        self.result_combo = QComboBox()
+        self.result_combo.setToolTip("Show the deformed shape or a member force diagram")
+        self.result_combo.addItem("Show: deformed shape", "deformed")
+        for key, (_, title) in COMPONENTS.items():
+            self.result_combo.addItem(f"Show: {title}", key)
+        self.result_combo.currentIndexChanged.connect(self._result_view_changed)
+        tb.addWidget(self.result_combo)
+        tb.addAction(self.act_drifts)
 
         # Second row: grid and view controls
         self.addToolBarBreak()
@@ -866,6 +879,25 @@ class MainWindow(QMainWindow):
         self.viewport.rotation_lock = self.rotate_combo.currentData()
         self.statusBar().showMessage(f"Mouse rotation: {self.rotate_combo.currentText()}")
 
+    def _result_view_changed(self, _index):
+        self.viewport.result_view = self.result_combo.currentData()
+        if self.result_combo.currentData() != "deformed" and not (
+                self.results and self.results.get("member_forces")):
+            self.statusBar().showMessage("Run a static, pushover, time-history or response "
+                                         "spectrum analysis to see member forces")
+        self.viewport.draw(self.model, self.selected_items(), self.results)
+
+    def show_drifts(self):
+        drifts = (self.results or {}).get("drifts")
+        if not drifts:
+            QMessageBox.information(self, "Storey drifts",
+                                    "No storey drifts yet: run a static, pushover, time-history "
+                                    "or response spectrum analysis of a model with stories.")
+            return
+        self._drift_window = DriftDialog(drifts, self.results.get("forces_note") or "",
+                                         self.model.units, self)
+        self._drift_window.show()
+
     def _toggle_deformed(self, on):
         self.viewport.show_deformed = on
         self.viewport.draw(self.model, self.selected_items(), self.results)
@@ -1119,6 +1151,9 @@ class MainWindow(QMainWindow):
             self._print(result.stdout.rstrip())
         if result.stderr:
             self._print(result.stderr.rstrip())
+        if result.results and result.results.get("drifts"):
+            self._print(drift_summary(result.results["drifts"])
+                        + " (Analysis > Storey drifts for every storey.)")
         pushover = (result.results or {}).get("pushover")
         history = (result.results or {}).get("time_history")
         partial = pushover or history

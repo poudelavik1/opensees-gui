@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QSplitter, QToolButt
                                QVBoxLayout, QWidget)
 
 from ..core.model import Model
+from ..core.results import COMPONENTS, diagram_ends
 from .icons import icon
 
 ELEMENT_COLOR = "#4a6fa5"
@@ -194,6 +195,7 @@ class ModelViewport(QWidget):
         self.show_labels = True
         self.show_deformed = True
         self.show_grid = True
+        self.result_view = "deformed"   # or a force component: N, Vy, Vz, T, My, Mz
         self.grid_mode = "grid"  # one of GRID_MODES
         self.add_node_mode = False  # clicking a grid point adds a node there
         self.draw_tool = None       # "beam" or "column": clicks pick grid points / nodes
@@ -513,8 +515,11 @@ class ModelViewport(QWidget):
                 geom=cube, scale=False, orient=False)
             p.add_mesh(glyphs, color=SUPPORT_COLOR, pickable=False)
 
-        # Deformed shape
-        if results and self.show_deformed and elems:
+        # Member force diagram, or the deformed shape
+        if (results and self.result_view in COMPONENTS and results.get("member_forces")
+                and elems):
+            self._draw_diagram(model, results, elems, index, points, size)
+        elif results and self.show_deformed and elems:
             disp = results.get("displacements", {})
             u = np.array([disp.get(str(t), [0.0] * 6)[:3] for t in tags], dtype=float)
             umax = np.abs(u).max()
@@ -534,6 +539,78 @@ class ModelViewport(QWidget):
         elif reset_camera:
             self.set_view(self.home_view)
         p.render()
+
+    def _draw_diagram(self, model, results, elems, index, points, size):
+        """Force diagram of one component along every member: the value at each end,
+        drawn sideways along the local axis it acts in; blue positive, red negative."""
+        from ..codegen.openseespy_writer import vecxz_for
+        component = self.result_view
+        forces = results["member_forces"]
+        rows = []
+        signed = results.get("forces_signed", True)
+        for e in elems:
+            f = forces.get(str(e.tag))
+            if f is None:
+                continue
+            if signed:
+                rows.append((e, *diagram_ends(f, component)))
+            else:                       # combined (e.g. CQC) values: magnitudes only
+                k = COMPONENTS[component][0]
+                rows.append((e, abs(f[k]), abs(f[6 + k])))
+        peak = max((max(abs(a), abs(b)) for _, a, b in rows), default=0.0)
+        title = COMPONENTS[component][1]
+        note = results.get("forces_note") or ""
+        # rounding noise (e.g. 1e-18 torsion in a frame without any) counts as zero
+        largest_force = max((abs(v) for f in forces.values() for v in f), default=0.0)
+        if peak <= 1e-9 * largest_force:
+            self.plotter.add_text(f"{title}: zero in every member", position="lower_left",
+                                  font_size=9, color="#555555")
+            return
+        scale = 0.10 * size / peak
+        polys = {True: [], False: []}               # positive? -> list of polygons
+        outline, labels, label_pts = [], [], []
+        # moments act about an axis: draw them along the other one
+        side = {"N": 1, "Vy": 1, "T": 1, "Mz": 1, "Vz": 2, "My": 2}[component]
+        for e, s, t in rows:
+            pi, pj = points[index[e.node_i]], points[index[e.node_j]]
+            x = (pj - pi) / np.linalg.norm(pj - pi)
+            vec = np.array(vecxz_for(model, e))
+            y = np.cross(vec, x)
+            y /= np.linalg.norm(y)
+            d = y if side == 1 else np.cross(x, y)
+            a, b = pi + d * s * scale, pj + d * t * scale
+            if s * t >= 0:
+                polys[(s + t) >= 0].append([pi, pj, b, a])
+            else:                                   # crosses zero along the member
+                r = s / (s - t)
+                mid = pi + r * (pj - pi)
+                polys[s > 0].append([pi, mid, a])
+                polys[t > 0].append([mid, pj, b])
+            outline += [a, b]
+            k = int(abs(t) > abs(s))
+            labels.append((max(abs(s), abs(t)), (a, b)[k], (s, t)[k]))
+        for positive, shapes in polys.items():
+            if not shapes:
+                continue
+            pts, faces = [], []
+            for shape in shapes:
+                faces += [len(shape), *range(len(pts), len(pts) + len(shape))]
+                pts += [list(p) for p in shape]
+            self.plotter.add_mesh(pv.PolyData(np.array(pts), faces=faces),
+                                  color="#3b82c4" if positive else "#d1495b",
+                                  opacity=0.55, pickable=False)
+        segs = np.hstack([[2, 2 * k, 2 * k + 1] for k in range(len(outline) // 2)])
+        self.plotter.add_mesh(pv.PolyData(np.array(outline), lines=segs), color="#333333",
+                              line_width=1.5, pickable=False)
+        # label the largest values (all members if there are few)
+        labels.sort(key=lambda r: -r[0])
+        shown = labels if len(labels) <= 40 else labels[:12]
+        self.plotter.add_point_labels(
+            np.array([p for _, p, _ in shown]), [f"{v:.4g}" for _, _, v in shown],
+            font_size=9, point_size=1, shape_opacity=0.6, text_color="#222222",
+            always_visible=True, pickable=False)
+        self.plotter.add_text(f"{title}   largest {peak:.4g}" + (f"   ({note})" if note else ""),
+                              position="lower_left", font_size=9, color="#333333")
 
     def _draw_selection_layer(self, model, selection):
         """Orange highlight of the selection, and the load arrows (a selected load's
@@ -834,7 +911,7 @@ class ModelViewport(QWidget):
 
 SHARED_SETTINGS = ("show_labels", "show_deformed", "show_grid", "grid_mode",
                    "add_node_mode", "active_story", "rotation_lock",
-                   "draw_tool", "draw_anchor")
+                   "draw_tool", "draw_anchor", "result_view")
 
 
 class ViewArea(QWidget):
