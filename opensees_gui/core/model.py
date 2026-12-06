@@ -16,6 +16,8 @@ from .grid import GridSystem
 DOF_LABELS = ("Ux", "Uy", "Uz", "Rx", "Ry", "Rz")
 TRANSF_TYPES = ("Linear", "PDelta", "Corotational")
 FIBER_SHAPES = ("Steel I", "RC rectangle")
+FIBER_ELEMENTS = ("forceBeamColumn", "dispBeamColumn")
+INTEGRATIONS = ("Lobatto", "Legendre", "Radau", "NewtonCotes")
 ANALYSIS_TYPES = ("Static", "Pushover", "Time history", "Modal", "Response spectrum")
 COMBINATIONS = ("CQC", "SRSS")
 
@@ -104,6 +106,43 @@ class FiberSection:
                                                  and self.bars >= 2 and self.bar_area > 0
                                                  and self.fc > 0):
             out.append(f"Section {self.tag}: check cover, bars (2 or more), bar area and fc.")
+        return out
+
+
+@dataclass
+class ImportedFiberSection:
+    """A fiber section read from an OpenSeesPy script, kept command by command.
+
+    materials: [[tag, type, arg, ...], ...] - uniaxialMaterial commands as written
+    (tags renumbered to stay unique). fibers: [["patch" | "layer" | "fiber", arg, ...]]
+    in this app's local member axes (the importer rotates them from the script's).
+    Any shape and any OpenSees uniaxial material is kept exactly.
+    """
+
+    tag: int
+    name: str = "Imported fiber"
+    element: str = "forceBeamColumn"
+    integration: str = "Lobatto"
+    points: int = 5
+    GJ: float = 1.0e4             # torsional stiffness
+    materials: list = field(default_factory=list)
+    fibers: list = field(default_factory=list)
+
+    def problems(self) -> List[str]:
+        out = []
+        if self.element not in FIBER_ELEMENTS:
+            out.append(f"Section {self.tag}: unknown element type '{self.element}'.")
+        if self.integration not in INTEGRATIONS or self.points < 2:
+            out.append(f"Section {self.tag}: integration must be one of {INTEGRATIONS} "
+                       "with at least 2 points.")
+        if not self.fibers:
+            out.append(f"Section {self.tag} has no fibers.")
+        tags = {int(m[0]) for m in self.materials}
+        for cmd in self.fibers:
+            mat = int(cmd[-1]) if cmd[0] == "fiber" else int(cmd[2])
+            if mat not in tags:
+                out.append(f"Section {self.tag}: material {mat} is not defined.")
+                break
         return out
 
 
@@ -306,7 +345,7 @@ class Model:
             if e.transf not in TRANSF_TYPES:
                 problems.append(f"Element {e.tag} has unknown transformation '{e.transf}'.")
         for s in self.sections.values():
-            if isinstance(s, FiberSection):
+            if isinstance(s, (FiberSection, ImportedFiberSection)):
                 problems.extend(s.problems())
         a = self.analysis
         if a.kind not in ANALYSIS_TYPES:
@@ -424,8 +463,10 @@ class Model:
             "version": 1,
             "units": self.units,
             "nodes": [asdict(n) for n in self.nodes.values()],
-            "sections": [dict(asdict(s), type="fiber") if isinstance(s, FiberSection)
-                         else asdict(s) for s in self.sections.values()],
+            "sections": [dict(asdict(s), type="fiber") if isinstance(s, FiberSection) else
+                         dict(asdict(s), type="imported_fiber")
+                         if isinstance(s, ImportedFiberSection) else asdict(s)
+                         for s in self.sections.values()],
             "elements": [asdict(e) for e in self.elements.values()],
             "loads": [asdict(l) for l in self.loads.values()],
             "analysis": asdict(self.analysis),
@@ -440,7 +481,8 @@ class Model:
             n = _coerce(Node, d)
             model.nodes[n.tag] = n
         for d in data.get("sections", []):
-            cls = FiberSection if d.get("type") == "fiber" else ElasticSection
+            cls = {"fiber": FiberSection, "imported_fiber": ImportedFiberSection}.get(
+                d.get("type"), ElasticSection)
             s = _coerce(cls, {k: v for k, v in d.items() if k != "type"})
             model.sections[s.tag] = s
         for d in data.get("elements", []):

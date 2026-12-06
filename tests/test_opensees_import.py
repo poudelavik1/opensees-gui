@@ -30,7 +30,7 @@ def test_round_trip_of_generated_script(tmp_path):
     assert len(imported.nodes) == len(original.nodes)
     assert len(imported.elements) == len(original.elements)
     assert len(imported.loads) == len(original.loads)
-    assert any("analyze" in r for r in report)
+    assert any("read to the end" in r for r in report)
     a, b = solve(original, tmp_path, "a.py"), solve(imported, tmp_path, "b.py")
     for tag, disp in a.items():
         assert b[tag] == pytest.approx(disp, rel=1e-9, abs=1e-12)
@@ -63,7 +63,7 @@ def test_turned_column_keeps_script_orientation(tmp_path):
     script.write_text(SCRIPT_3D, encoding="utf-8")
     m, report = import_opensees_script(script)
     assert len(m.elements) == 1
-    assert any("forceBeamColumn" in r for r in report)
+    assert any("beamIntegration was not understood" in r for r in report)   # no integration 1
     ux = solve(m, tmp_path)["2"][0]
     # their local y = global X, so sway in X bends about their local z: their Iz
     assert ux == pytest.approx(10 * 4 ** 3 / (3 * 2e8 * 9e-5), rel=1e-6)

@@ -10,7 +10,7 @@ from datetime import date
 from typing import Dict, Tuple
 
 from .. import __version__
-from ..core.model import TRANSF_TYPES, Element, FiberSection, Model
+from ..core.model import TRANSF_TYPES, Element, FiberSection, ImportedFiberSection, Model
 
 Vec = Tuple[float, float, float]
 
@@ -257,6 +257,31 @@ def _response_spectrum(w, model: Model) -> None:
     w("spectrum['node_displacement'] = spectrum['displacements'][str(control)][direction] if used else 0.0")
 
 
+def _imported_fiber_section(w, s: ImportedFiberSection, written: set) -> None:
+    """Replay a fiber section read from a script: its materials, fibers, integration."""
+    w(f"# {s.tag}: {s.name} - fiber section read from a script")
+    for mat in s.materials:
+        if int(mat[0]) in written:          # shared with an earlier section
+            continue
+        written.add(int(mat[0]))
+        w(f"ops.uniaxialMaterial({_arg(mat[1])}, {', '.join(_arg(v) for v in [mat[0], *mat[2:]])})")
+    w(f"ops.section('Fiber', {s.tag}, '-GJ', {_num(s.GJ)})")
+    for cmd in s.fibers:
+        w(f"ops.{cmd[0]}({', '.join(_arg(v) for v in cmd[1:])})")
+    w(f"ops.beamIntegration('{s.integration}', {s.tag}, {s.tag}, {int(s.points)})")
+
+
+def _arg(v) -> str:
+    """A command argument as Python source: numbers as numbers, text quoted."""
+    if isinstance(v, bool):
+        return str(v)
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, float):
+        return _num(v)
+    return repr(str(v))
+
+
 def _element_is_valid(model: Model, e: Element) -> bool:
     return (e.node_i in model.nodes and e.node_j in model.nodes
             and e.section in model.sections and e.transf in TRANSF_TYPES
@@ -335,9 +360,13 @@ def generate_script(model: Model, strict: bool = True) -> str:
 
     w("")
     w("# ------------------------------------------------------------- sections")
+    written_materials = set()
     for s in sorted(model.sections.values(), key=lambda s: s.tag):
         if isinstance(s, FiberSection):
             _fiber_section(w, s)
+            continue
+        if isinstance(s, ImportedFiberSection):
+            _imported_fiber_section(w, s, written_materials)
             continue
         w(f"# {s.tag}: {s.name}")
         w(f"sec{s.tag} = dict(E={_num(s.E)}, G={_num(s.G)}, A={_num(s.A)}, "
@@ -350,12 +379,15 @@ def generate_script(model: Model, strict: bool = True) -> str:
     w("    ops.element('elasticBeamColumn', tag, i, j,")
     w("                s['A'], s['E'], s['G'], s['J'], s['Iy'], s['Iz'], transf)")
     w("")
-    if any(isinstance(model.sections[e.section], FiberSection) for e in elements):
+    fiber_types = (FiberSection, ImportedFiberSection)
+    if any(isinstance(model.sections[e.section], fiber_types) for e in elements):
         w("# Members with a fiber section are nonlinear:")
-        w("# forceBeamColumn(tag, iNode, jNode, transfTag, integrationTag)")
+        w("# forceBeamColumn / dispBeamColumn(tag, iNode, jNode, transfTag, integrationTag)")
     for e in elements:
-        if isinstance(model.sections[e.section], FiberSection):
-            w(f"ops.element('forceBeamColumn', {e.tag}, {e.node_i}, {e.node_j}, "
+        section = model.sections[e.section]
+        if isinstance(section, fiber_types):
+            kind = getattr(section, "element", "forceBeamColumn")
+            w(f"ops.element('{kind}', {e.tag}, {e.node_i}, {e.node_j}, "
               f"{element_transf[e.tag]}, {e.section})")
         else:
             w(f"beam_column({e.tag}, {e.node_i}, {e.node_j}, sec{e.section}, "

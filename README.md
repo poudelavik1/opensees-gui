@@ -36,7 +36,8 @@ nothing is hidden or locked in.
 **Import**
 - **`.e2k` models** (text export of structural analysis software): stories, grids, materials, frame
   sections, beams, columns, braces, supports, loads and self-weight
-- **OpenSeesPy scripts** (`.py`): elastic 3D and 2D frame models
+- **OpenSeesPy scripts** (`.py`): 3D and 2D frames with elastic **and fiber (nonlinear)**
+  members, any uniaxial materials, masses and loads
 
 **Code and analysis**
 - **Live code panel**: the OpenSeesPy script updates as you build. Changed lines
@@ -219,6 +220,7 @@ not depend on the app's own code:
 | Modal | Two-storey shear building against the hand formulas (periods, mass share ½ + 1/√5, golden-ratio mode shape); a two-mass cantilever against a separate numpy eigen solution; a 3D building against OpenSees' own `modalProperties`; all modes add up to 100% of the mass; mode shapes are mass-orthogonal; the first period agrees with Rayleigh's method from a static run |
 | Response spectrum | One mass: u = Sa/ω² and V = m·Sa; two masses against a separate numpy calculation with SRSS and CQC; every mode of a 3D building against OpenSees' own `responseSpectrumAnalysis`; a spectrum built from the sample record (by a separate solver) reproduces the time-history peak; doubling the spectrum doubles the results; a spectrum file equals the design spectrum it samples; X and Y pick up their own modes |
 | Every analysis type | Exported scripts run on their own with plain `python`, and read back with the OpenSeesPy importer |
+| Fiber import | A 3D RC column with every kind of fiber command, Concrete02 / Steel02 / MinMax, `-torsion`, local axes turned 30° and biaxial loads, analysed by the app after import, equals running the original script in OpenSees (to 6 digits, deep in the nonlinear range); a 2D steel portal in the old argument style likewise; periods from imported masses equal the original's; every analysis type exported, re-imported and run again gives identical results |
 | Imports | An `.e2k` model exported to a script and imported back gives identical results; a 2D script matches running it in OpenSees directly |
 
 ### Response spectrum analysis
@@ -242,11 +244,25 @@ not depend on the app's own code:
 ### Importing an OpenSeesPy script
 
 **File → Import OpenSeesPy script (.py)** reads the model an existing script builds:
-3D and 2D models, nodes, supports, `elasticBeamColumn` members, nodal loads and
-`-beamUniform` element loads (lumped to member ends). 2D models are placed in the X-Z
-plane. The script runs in a separate process with OpenSees replaced by a recorder and
-stops at the first `analyze()` or `eigen()`; only import scripts you trust. Nonlinear
-(fiber) elements, materials, masses and constraints are listed as not imported.
+
+- 3D and 2D models (2D models are placed in the X-Z plane), nodes, supports, masses
+- `elasticBeamColumn` members
+- **fiber members**: `forceBeamColumn`, `dispBeamColumn` and `nonlinearBeamColumn` (new
+  and old argument styles) with `section Fiber` (`patch rect / quad / circ`,
+  `layer straight / circ`, `fiber`), torsion from `-GJ`, `-torsion` or an `Aggregator`
+  section, `beamIntegration`, and **any `uniaxialMaterial`** (kept exactly as written,
+  including wrappers such as `MinMax`). The fibers are rotated from the script's local
+  member axes into this app's, for any orientation; the imported section can be edited
+  (element type, integration, points, GJ) in Properties.
+- nodal loads and `-beamUniform` element loads (lumped to member ends); loads of several
+  load patterns are added together
+
+A copy of the script runs in a separate process (in a temporary folder) with OpenSees
+replaced by a recorder: every command is recorded and nothing is analysed, so staged
+scripts (gravity first, then a lateral pattern) are read to the end. Only import
+scripts you trust. When the script defines masses, "masses from loads" is switched off
+so they are not counted twice. Not imported (listed in the report): other element types
+(trusses, shells, zero-length), nDMaterials and constraints such as rigidDiaphragm.
 
 ### Viewing
 
@@ -305,10 +321,10 @@ Done so far:
 - [x] Time-history analysis with ground motion records
 - [x] Modal analysis: periods, animated mode shapes, modal participation
 - [x] Response spectrum analysis (design spectrum or file, CQC / SRSS)
+- [x] Import fiber (nonlinear) members and masses from OpenSeesPy scripts
 
 Next (good places to help):
 
-- [ ] Import fiber (nonlinear) members from OpenSeesPy scripts
 - [ ] Storey drifts and member force diagrams
 - [ ] Distributed (element) loads and load combinations
 - [ ] Rigid diaphragms and end releases (also for the .e2k import)
